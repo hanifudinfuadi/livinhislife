@@ -23,6 +23,8 @@ import AdminLayout from "./components/admin/AdminLayout";
 import AdminOverview from "./components/admin/AdminOverview";
 import AdminSection from "./components/admin/AdminSection";
 import { ADMIN_MENU } from "./components/admin/adminMenu";
+// Impor terakhir: aksesibilitas prefers-reduced-motion untuk animasi masuk.
+import "./components/portfolio/Portfolio.css";
 
 /* Jangan pernah biarkan URL yang tidak dikenal merender halaman kosong —
    pengunjung (dan crawler) menganggap situs rusak. Arahkan ke beranda. */

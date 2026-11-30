@@ -1,0 +1,27 @@
+/* ==========================================================================
+   Aksesibilitas: gerak berkurang (prefers-reduced-motion)
+   --------------------------------------------------------------------------
+   App.css memangkas SEMUA animasi/transisi menjadi 0.01ms untuk pengunjung
+   yang memilih "reduce motion". Masalahnya, banyak bagian portfolio memakai
+   animasi masuk dengan `animation-fill-mode: both` (hero, kartu layanan,
+   statistik, kartu journal). Dengan durasi 0.01ms, bagian itu langsung
+   berhenti di keyframe 0% — yaitu opacity 0 — sehingga konten yang seharusnya
+   muncul malah tidak terlihat sama sekali (mis. foto profil hero hilang).
+
+   Satu aturan di sini diimpor PALING AKHIR dari App.js sehingga menang atas
+   animasi masuk tadi dan mengembalikan konten ke keadaan akhir yang terlihat.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .hero-content,
+  .hero-image-wrapper,
+  .hero-scroll-indicator,
+  .stat-item,
+  .service-card,
+  .faq-item,
+  .article-card,
+  .project-card-wrapper {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
