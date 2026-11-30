@@ -165,7 +165,9 @@ const WorksGrid = () => {
               meta: 'Image',
               art,
               image: img,
-              href: `/fragments/${project.content_id}`,
+              // Contoh statis tidak punya content_id; tanpa ID jangan
+              // mengarahkan ke /fragments/undefined.
+              href: project.content_id ? `/fragments/${project.content_id}` : undefined,
             }));
             return (
               <div
@@ -188,10 +190,12 @@ const WorksGrid = () => {
                   onFileSelect={(file) => {
                     if (file.href) navigate(file.href);
                   }}
-                  menu={[
-                    { label: "Lihat detail", onSelect: () => navigate(`/fragments/${project.content_id}`) },
-                    { label: "Kategori: " + project.category },
-                  ]}
+                  menu={project.content_id
+                    ? [
+                      { label: "Lihat detail", onSelect: () => navigate(`/fragments/${project.content_id}`) },
+                      { label: "Kategori: " + project.category },
+                    ]
+                    : [{ label: "Kategori: " + project.category }]}
                 />
               </div>
             );
