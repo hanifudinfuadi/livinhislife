@@ -5,7 +5,7 @@ const sectionOrder = ['about', 'works', 'journal', 'contact'];
 const navItems = [
   { id: 'works', label: 'Fragments' },
   { id: 'journal', label: 'Journal' },
-  { id: 'about', label: 'In Perspective' },
+  { id: 'about', label: 'Tentang' },
   { id: 'contact', label: 'Connect' }
 ];
 

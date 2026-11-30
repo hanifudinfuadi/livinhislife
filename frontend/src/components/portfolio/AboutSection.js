@@ -84,7 +84,7 @@ const AboutSection = () => {
     >
       <div className="about-container">
         <div className="about-header">
-          <span className="section-badge">In Perspective saya</span>
+          <span className="section-badge">Tentang saya</span>
           <h2 className="about-title">
             Kisah dalam setiap frame.
             <br />

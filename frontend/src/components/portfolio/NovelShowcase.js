@@ -24,14 +24,14 @@ const NovelShowcase = () => {
   }, []);
 
   const featuredNovel = {
-    title: 'Bayangan Senja',
+    title: 'Daftar Ibu yang Hebat',
     subtitle: 'Novel Perdana',
-    tagline: 'Kisah in perspective pencarian jati diri di tengah hiruk pikuk modernitas',
-    description: 'Novel perdana yang mengisahkan perjalanan seorang pemuda dalam mencari makna hidup di kota besar. Ditulis dengan prosa puitis yang mengalir, mengajak pembaca merenungkan esensi keberadaan dan keindahan dalam kesederhanaan.',
+    tagline: 'Doa, Jalan, dan Rumah untuk Jiwa yang Pulang',
+    description: 'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.',
     details: {
       pages: '150+ halaman',
       year: '2026',
-      genre: 'Fiksi Kontemporer'
+      genre: 'Fiksi Religi'
     },
     coverImage: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=800&h=1200&fit=crop&q=90',
     backgroundImage: 'https://images.unsplash.com/photo-1481277542470-605612bd2d61?w=1920&h=1080&fit=crop&q=80'

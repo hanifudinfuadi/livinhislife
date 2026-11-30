@@ -2,7 +2,7 @@
    Ringkasan (Overview). Route anak di App.js dibangun dari daftar ini. */
 export const ADMIN_MENU = [
   { slug: 'hero', icon: '🎬', label: 'Beranda', hint: 'Atur judul utama dan teks pengantar portfolio.', cta: 'Kelola hero' },
-  { slug: 'story', icon: '📝', label: 'In Perspective', hint: 'Perbarui cerita personal dan informasi connect.', cta: 'Kelola narasi' },
+  { slug: 'story', icon: '📝', label: 'Tentang', hint: 'Perbarui cerita personal dan informasi connect.', cta: 'Kelola narasi' },
   { slug: 'fragments', icon: '🖼️', label: 'Fragments', hint: 'Kelola dokumentasi, galeri, dan fragments visual.', cta: 'Kelola fragments' },
   { slug: 'journal', icon: '📚', label: 'Journal & tulisan', hint: 'Terbitkan jurnal, kutipan, esai, dan cerita panjang.', cta: 'Buka ruang tulis' },
   { slug: 'writing', icon: '🪶', label: 'Asisten Karya Tulis', hint: 'Tulis bebas tanpa batas karakter, lalu diskusikan naskah bersama AI.', cta: 'Buka asisten', featured: true },

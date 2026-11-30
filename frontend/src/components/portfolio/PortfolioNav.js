@@ -10,7 +10,7 @@ const PortfolioNav = () => {
   const navLinks = [
     { text: 'Fragments', href: '#works' },
     { text: 'Journal', href: '#journal' },
-    { text: 'In Perspective', href: '#about' },
+    { text: 'Tentang', href: '#about' },
     { text: 'Connect', href: '#contact' }
   ];
 

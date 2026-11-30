@@ -35,7 +35,7 @@ const WorksGrid = () => {
     {
       title: 'Bayangan Senja',
       category: 'Novel',
-      description: 'Kisah in perspective pencarian jati diri di tengah hiruk pikuk modernitas, ditulis dengan prosa puitis.',
+      description: 'Kisah tentang pencarian jati diri di tengah hiruk pikuk modernitas, ditulis dengan prosa puitis.',
       image: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=800&h=600&fit=crop',
       images: ['https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=800&h=600&fit=crop']
     },
@@ -49,7 +49,7 @@ const WorksGrid = () => {
     {
       title: 'Manuscript Langit',
       category: 'Esai',
-      description: 'Kumpulan esai filosofis in perspective alam, waktu, dan keberadaan manusia dalam semesta.',
+      description: 'Kumpulan esai filosofis tentang alam, waktu, dan keberadaan manusia dalam semesta.',
       image: 'https://images.unsplash.com/photo-1506880018603-83d5b814b5a6?w=800&h=600&fit=crop',
       images: ['https://images.unsplash.com/photo-1506880018603-83d5b814b5a6?w=800&h=600&fit=crop']
     },

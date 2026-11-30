@@ -85,14 +85,17 @@ const Novel3DShowcase = () => {
     return () => clearTimeout(timer);
   }, []);
 
+  // Teks resmi buku. Data dari admin (title/description) dipakai hanya bila
+  // sudah diisi, dan semua teks tetap memakai ejaan baku — gambar sampul di
+  // samping menulis "Mohammad Hanifuddin Fuadi", jadi penulis disamakan.
   const data = {
-    title: novel?.title || 'Daftar Ibu yang Hebat',
-    author: 'Mohammad Hanifuddin Fuadi',
+    title: novel?.title?.trim() || 'Daftar Ibu yang Hebat',
+    author: novel?.metadata?.author?.trim() || 'Mohammad Hanifuddin Fuadi',
     tagline: 'Doa, Jalan, dan Rumah untuk Jiwa yang Pulang',
     description:
-      novel?.description ||
-      novel?.body ||
-      'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung in perspective ikatan batin antara ibu dan anak.',
+      novel?.description?.trim() ||
+      novel?.body?.trim() ||
+      'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.',
     specs: [
       { label: 'Halaman', value: novel?.metadata?.pages || '150+' },
       { label: 'Tahun', value: '2026' },
@@ -135,7 +138,7 @@ const Novel3DShowcase = () => {
             <span className="info-badge">
               {novel?.category || 'Novel Perdana - Pre-Order'}
             </span>
-            <h1 className="info-title">{data.title}</h1>
+            <h1 className="info-title">Daftar Ibu yang Hebat</h1>
             <p className="info-author">oleh {data.author}</p>
             <p className="info-tagline">{data.tagline}</p>
             <p className="info-description">{data.description}</p>
@@ -147,7 +150,7 @@ const Novel3DShowcase = () => {
 
             <div className="info-actions">
               <button className="btn-primary-3d" onClick={() => setAboutOpen(true)}>
-                <span>In Perspective Novel</span>
+                <span>Tentang Novel</span>
               </button>
               <a className="btn-secondary-3d" href={data.orderUrl}>
                 <span>Pre-Order</span>
@@ -223,7 +226,7 @@ const Novel3DShowcase = () => {
               <h4 className="feature-title">Perjalanan Hidup</h4>
               <p className="feature-description">
                 Kisah pencarian jati diri dan makna hidup melalui doa, jalan, dan rumah yang penuh
-                filosofi.
+                makna.
               </p>
             </motion.div>
           </div>
