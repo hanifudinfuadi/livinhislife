@@ -1,14 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
 import { createPortal } from 'react-dom';
 import './AboutNovelModal.css';
+
+const AUDIO_URL = `${process.env.PUBLIC_URL || ''}/audio/Sparrow%20Eye_spotdown.org.mp3`;
 
 const AboutNovelModal = ({ isOpen, onClose }) => {
   const [expandedSection, setExpandedSection] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioProgress, setAudioProgress] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
-  const { scrollYProgress } = useScroll();
+  const audioRef = useRef(null);
+  const progressRef = useRef(null);
+  const modalRef = useRef(null);
+
+  // Parallax judul harus mengikuti scroll di DALAM modal, bukan scroll halaman.
+  // Dengan useScroll() polos, posisi scroll halaman portfolio (mis. baru
+  // menggulir ke bagian novel) membuat judul + tagline + paragraf pembuka
+  // langsung pudar saat modal dibuka.
+  const { scrollYProgress } = useScroll({
+    container: modalRef,
+    layoutEffect: false,
+    offset: ['start start', 'end start'],
+  });
   const titleY = useTransform(scrollYProgress, [0, 0.3], [0, -50]);
   const titleOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0]);
 
@@ -62,20 +77,71 @@ Karena pada akhirnya, setiap orang berhak memiliki tempat untuk pulang. Dan seti
     }
   ];
 
-  const handleAudioPlay = () => {
-    setIsPlaying(!isPlaying);
-    // Simulate audio progress (for demo)
-    if (!isPlaying) {
-      const interval = setInterval(() => {
-        setAudioProgress(prev => {
-          if (prev >= 100) {
-            clearInterval(interval);
-            setIsPlaying(false);
-            return 0;
-          }
-          return prev + 1;
+  useEffect(() => {
+    if (!AUDIO_URL) return undefined;
+    const audio = new Audio(AUDIO_URL);
+    audio.crossOrigin = "anonymous";
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.volume = 0.6;
+    audioRef.current = audio;
+
+    const updateProgress = () => {
+      if (audio.duration) {
+        const pct = (audio.currentTime / audio.duration) * 100;
+        setAudioProgress(pct >= 100 ? 0 : pct);
+      }
+      progressRef.current = requestAnimationFrame(updateProgress);
+    };
+
+    const attempt = () => {
+      audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setAudioBlocked(false);
+          updateProgress();
+        })
+        .catch(() => {
+          setIsPlaying(false);
+          setAudioBlocked(true);
         });
-      }, 100);
+    };
+
+    attempt();
+
+    const onGesture = () => {
+      if (audio.paused) attempt();
+    };
+
+    window.addEventListener('pointerdown', onGesture);
+    window.addEventListener('keydown', onGesture);
+
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+      if (progressRef.current) cancelAnimationFrame(progressRef.current);
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      audioRef.current = null;
+    };
+  }, []);
+
+  const handleAudioPlay = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setAudioBlocked(false);
+        })
+        .catch(() => setAudioBlocked(true));
+    } else {
+      audio.pause();
+      setIsPlaying(false);
     }
   };
 
@@ -92,6 +158,7 @@ Karena pada akhirnya, setiap orang berhak memiliki tempat untuk pulang. Dan seti
       >
         <motion.div 
           className="about-modal-content"
+          ref={modalRef}
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.95 }}
@@ -135,6 +202,14 @@ Karena pada akhirnya, setiap orang berhak memiliki tempat untuk pulang. Dan seti
             >
               Doa, Jalan, dan Rumah untuk Jiwa yang Pulang
             </motion.p>
+            <motion.p
+              className="about-tagline-description"
+              initial={{ opacity: 0, y: -16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.5 }}
+            >
+              Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.
+            </motion.p>
           </motion.div>
 
           {/* Full Cover Spread - Not Cropped */}
@@ -168,12 +243,13 @@ Karena pada akhirnya, setiap orang berhak memiliki tempat untuk pulang. Dan seti
                 <button 
                   className="audio-play-btn"
                   onClick={handleAudioPlay}
+                  aria-label={isPlaying ? 'Jeda backsound' : 'Putar backsound'}
                 >
                   {isPlaying ? '⏸' : '▶'}
                 </button>
                 <div className="audio-info">
-                  <p className="audio-title">Narasi Sinopsis</p>
-                  <p className="audio-subtitle">Mohammad Hanifuddin Fuadi</p>
+                  <p className="audio-title">Backsound Novel</p>
+                  <p className="audio-subtitle">Sparrow Eye — spotdown.org</p>
                 </div>
                 <div className="audio-progress-bar">
                   <div 
@@ -182,6 +258,11 @@ Karena pada akhirnya, setiap orang berhak memiliki tempat untuk pulang. Dan seti
                   />
                 </div>
                 <button className="audio-volume-btn">🔊</button>
+                {audioBlocked && (
+                  <p className="audio-blocked-hint">
+                    Browser menahan pemutaran otomatis. Tekan tombol ▶ untuk memulai backsound.
+                  </p>
+                )}
               </div>
 
               <div className="synopsis-text">
