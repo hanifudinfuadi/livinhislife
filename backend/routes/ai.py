@@ -22,9 +22,12 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 # (OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY / EMERGENT_LLM_KEY).
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
 
-# Provider default hanya dipakai bila AI_MODEL_PROVIDER/AI_MODEL_NAME di-set.
-LLM_PROVIDER = os.environ.get('AI_MODEL_PROVIDER', '').strip()
-LLM_MODEL = os.environ.get('AI_MODEL_NAME', '').strip()
+# Provider default hanya dipakai bila ai_model_provider/ai_model_name di-set.
+# Nilai ini TIDAK boleh dikunci di level modul: kalau begitu, model yang dipilih
+# saat server start (mis. gemini-3.5-flash yang kuotanya habis) tetap dipakai
+# walau .env diubah, dan stream gagal terus. Permintaan AI selalu memakai
+# llm.stream_complete(None, ...) / llm.complete(None, ...) yang membaca .env
+# setiap kali, sehingga rotasi model & kunci bekerja.
 
 
 class DescriptionRequest(BaseModel):
@@ -64,16 +67,20 @@ Write a {request.tone} description for this project."""
         {"role": "system", "content": system_msg},
         {"role": "user", "content": prompt},
     ]
-    config = llm.resolve_model()
 
     # Stream the response
     async def event_generator():
         try:
-            async for delta in llm.stream_complete(config, messages):
+            # config=None -> pakai SEMUA kandidat (rotasi model Gemini + kunci
+            # cadangan + fallback provider). Dulu streaming dikunci ke satu
+            # model hasil resolve_model(), jadi begitu model itu 429/503,
+            # permintaan langsung gagal walau model lain masih sehat.
+            async for delta in llm.stream_complete(None, messages):
                 yield f"data: {delta}\n\n"
             yield "data: [DONE]\n\n"
         except Exception as e:
-            yield f"data: [ERROR: {str(e)}]\n\n"
+            message = str(e).replace("\n", " ")
+            yield "data: " + json.dumps({"error": message}) + "\n\n"
 
     return StreamingResponse(
         event_generator(),
@@ -96,7 +103,7 @@ MAX_HISTORY_MESSAGES = 40
 
 class WritingAssistRequest(BaseModel):
     text: str = ""
-    mode: str = Field(default="improve", pattern="^(improve|recommend|chat|analyze|upgrade)$")
+    mode: str = Field(default="improve", pattern="^(improve|recommend|chat|analyze|upgrade|draft)$")
     instruction: Optional[str] = ""
     history: Optional[List[Dict]] = []
     session_id: Optional[str] = None
@@ -148,6 +155,13 @@ BOT_ROLES = {
         "naskah satu tingkat lebih tinggi: pertajam imaji, ritme kalimat, kedalaman "
         "emosi, dan kesan sastrawi — namun karakter cerita dan maksud penulis tetap "
         "utuh. Kembalikan SELURUH naskah hasil upgrade di `revised_text`."
+    ),
+    "draft": (
+        "BOT: PENULIS DRAF (draft). Tugas utama Anda menulis atau menyambung naskah "
+        "berdasarkan arahan penulis: adegan, paragraf, bab, atau alternatif. Bila "
+        "naskah sudah ada, lanjutkan/kembangkan dengan suara dan sudut pandang yang "
+        "konsisten. Tulis prosa jadi (bukan kerangka), letakkan di `revised_text` "
+        "dan set `has_revision` true."
     ),
 }
 
@@ -219,6 +233,7 @@ MODE_INTENTS = {
     "analyze": "Nilai naskah saya dan sebutkan prioritas perbaikannya.",
     "upgrade": "Tingkatkan mutu tulisan saya agar lebih kuat dan sastrawi.",
     "chat": "Mari diskusikan teks saya.",
+    "draft": "Tulis draf baru/sambungan naskah sesuai arahan saya.",
 }
 
 
@@ -240,17 +255,51 @@ def _build_turn_prompt(payload: WritingAssistRequest) -> str:
         )
     else:
         parts.append(
-            "Naskah masih kosong. Bila saya meminta revisi atau upgrade, tulis draf utuh "
-            "sesuai permintaan saya di `revised_text`; jika tidak, bantu saya merencanakan "
-            "tulisan lewat `reply`."
+            "Naskah masih kosong. Bila saya meminta revisi, upgrade, atau draf, tulis "
+            "naskah utuh sesuai permintaan saya di `revised_text`; jika tidak, bantu "
+            "saya merencanakan tulisan lewat `reply`."
         )
     return "\n\n".join(parts)
 
 
-def _parse_assistant_output(raw: str) -> Dict:
-    """Extract the trailing ```json block; fall back to plain-prose answer."""
-    import re
+def _json_objects(raw: str) -> List[str]:
+    """Ambil semua objek JSON top-level dari teks (brace matching).
 
+    Regex `\\{.*?\\}` berhenti di `}` pertama sehingga JSON bersarang
+    (mis. `assessment`) terpotong dan gagal di-parse. Di sini kita hitung
+    kurung kurawal sambil memperhatikan string/escape.
+    """
+    objects: List[str] = []
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for index, char in enumerate(raw):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}":
+            if depth:
+                depth -= 1
+                if depth == 0 and start >= 0:
+                    objects.append(raw[start:index + 1])
+                    start = -1
+    return objects
+
+
+def _parse_assistant_output(raw: str) -> Dict:
+    """Extract the trailing JSON block; fall back to plain-prose answer."""
     result: Dict = {
         "reply": (raw or "").strip(),
         "revised_text": "",
@@ -264,30 +313,48 @@ def _parse_assistant_output(raw: str) -> Dict:
     if not raw:
         return result
 
-    blocks = re.findall(r"```json\s*(\{.*?\})\s*```", raw, flags=re.DOTALL | re.IGNORECASE)
-    if not blocks:
+    data = None
+    for candidate in reversed(_json_objects(raw)):
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and (
+            "reply" in parsed or "revised_text" in parsed or "has_revision" in parsed
+        ):
+            data = parsed
+            break
+    if data is None:
         return result
 
-    try:
-        data = json.loads(blocks[-1])
-    except json.JSONDecodeError:
-        return result
+    # Prosa sebelum blok JSON dipakai sebagai pembuka bila model tidak mengisi
+    # `reply`, supaya pengguna tetap melihat penjelasan yang ditulis model.
+    prose = raw.split("```")[0].strip()
+    result["reply"] = (data.get("reply") or "").strip() or prose or result["reply"]
+    result["revised_text"] = data.get("revised_text") or ""
+    wants_revision = bool(data.get("has_revision"))
+    result["explicit_revision"] = wants_revision
+    result["has_revision"] = wants_revision and bool(str(result["revised_text"]).strip())
+    for key in ("editorial_notes", "alternatives"):
+        value = data.get(key)
+        if isinstance(value, list):
+            result[key] = [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(data.get("assessment"), dict):
+        # Nilai bisa berupa string/list/dict bersarang dari model; jangan
+        # simpan repr dict ("{'a': 1}") yang akan tampil apa adanya di UI.
+        import json as _json
 
-    if isinstance(data, dict):
-        result["reply"] = (data.get("reply") or "").strip() or result["reply"]
-        result["revised_text"] = data.get("revised_text") or ""
-        wants_revision = bool(data.get("has_revision"))
-        result["explicit_revision"] = wants_revision
-        result["has_revision"] = wants_revision and bool(str(result["revised_text"]).strip())
-        for key in ("editorial_notes", "alternatives"):
-            value = data.get(key)
-            if isinstance(value, list):
-                result[key] = [str(item).strip() for item in value if str(item).strip()]
-        if isinstance(data.get("assessment"), dict):
-            result["assessment"] = {
-                str(k): str(v) for k, v in data["assessment"].items() if v
-            }
-        result["suggested_title"] = (data.get("suggested_title") or "").strip()
+        def _flatten(value) -> str:
+            if isinstance(value, str):
+                return value.strip()
+            if isinstance(value, (int, float, bool)):
+                return str(value)
+            return _json.dumps(value, ensure_ascii=False)
+
+        result["assessment"] = {
+            str(k): _flatten(v) for k, v in data["assessment"].items() if v
+        }
+    result["suggested_title"] = (data.get("suggested_title") or "").strip()
     return result
 
 
@@ -331,6 +398,8 @@ async def writing_skills(user=Depends(get_current_user)):
         "bots": list(BOT_ROLES.keys()),
         "model": llm.provider_label(),
         "configured": llm.is_configured(),
+        "health": llm.health_snapshot(),
+        "available": llm.available_models(),
     }
 
 
@@ -417,8 +486,18 @@ async def assist_writing(
 
     try:
         raw = await llm.complete(None, messages)
-    except llm.LLMError as exc:  # network / auth / model error
-        raise HTTPException(status_code=502, detail=f"Model gagal merespons: {exc}") from exc
+    except llm.LLMNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except llm.LLMError as exc:  # network / auth / quota / model error
+        # 429 + Retry-After supaya UI tahu kira-kira kapan model pulih,
+        # bukan menampilkan error mentah berulang kali.
+        retry_after = llm.retry_after_seconds()
+        headers = {"Retry-After": str(retry_after)} if retry_after else None
+        raise HTTPException(
+            status_code=429,
+            detail=f"Model gagal merespons: {exc}",
+            headers=headers,
+        ) from exc
 
     parsed = _parse_assistant_output(raw)
 

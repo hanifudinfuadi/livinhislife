@@ -177,3 +177,42 @@ def make_slug(title: str) -> str:
 
 # API Router registration
 app.include_router(api_router)
+
+
+# ==============================================================================
+# Health check + graceful database-outage handling
+# ==============================================================================
+from fastapi.responses import JSONResponse  # noqa: E402
+from pymongo.errors import PyMongoError  # noqa: E402
+
+DB_DOWN_MESSAGE = "Server belum terhubung ke database. Coba lagi beberapa saat."
+
+
+@app.get("/api/health", tags=["health"])
+async def health(request: Request):
+    """Liveness/readiness probe. Reports whether MongoDB is reachable."""
+    db = get_db()
+    try:
+        await db.client.admin.command("ping")
+        return {"status": "ok", "database": "connected"}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "error",
+                "database": "unreachable",
+                "detail": DB_DOWN_MESSAGE,
+                "error": type(exc).__name__,
+            },
+        )
+
+
+@app.exception_handler(PyMongoError)
+async def _mongo_error_handler(request: Request, exc: PyMongoError):
+    """Convert MongoDB connectivity/query failures into a clean 503 response."""
+    return JSONResponse(status_code=503, content={"detail": DB_DOWN_MESSAGE})
+
+
+@app.exception_handler(ConnectionError)
+async def _connection_error_handler(request: Request, exc: ConnectionError):
+    return JSONResponse(status_code=503, content={"detail": DB_DOWN_MESSAGE})

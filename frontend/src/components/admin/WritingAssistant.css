@@ -42,6 +42,10 @@
 .wa-quick-btn:hover:not(:disabled){background:#6366f13d;border-color:#818cf8}
 .wa-quick-btn:disabled{cursor:not-allowed;opacity:.4}
 
+/* Pemilih bot: pengganti bila model default bermasalah. */
+.wa-bot-bar{align-items:center;display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.wa-case-btn.is-active{background:#6366f1;border-color:#818cf8;color:#fff}
+
 .wa-thread{display:flex;flex:1;flex-direction:column;gap:14px;max-height:520px;min-height:300px;overflow-y:auto;padding:4px 2px}
 .wa-msg{background:#ffffff0a;border:1px solid #ffffff1a;border-radius:12px;padding:12px 14px}
 .wa-msg-user{background:#6366f124;border-color:#818cf84d;margin-left:32px}

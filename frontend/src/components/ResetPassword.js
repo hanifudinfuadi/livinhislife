@@ -1,20 +1,31 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import './ResetPassword.css';
 
 const API_URL = (typeof window !== 'undefined' ? window.location.origin : '');
 
 const ResetPassword = () => {
+  const [searchParams] = useSearchParams();
+  // Link dari email datang sebagai /reset-password?token=... : langsung ke
+  // langkah kata sandi baru, tanpa meminta token lagi.
+  const linkToken = searchParams.get('token') || '';
   const [email, setEmail] = useState('');
-  const [token, setToken] = useState('');
+  const [token, setToken] = useState(linkToken);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [isSent, setIsSent] = useState(false);
+  const [isSent, setIsSent] = useState(Boolean(linkToken));
   const [isResetting, setIsResetting] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (linkToken) {
+      setToken(linkToken);
+      setIsSent(true);
+    }
+  }, [linkToken]);
 
   const handleForgot = async (event) => {
     event.preventDefault();
@@ -79,8 +90,10 @@ const ResetPassword = () => {
         <h1 className="reset-password-title">{isSent ? 'Reset kata sandi' : 'Lupa kata sandi?'}</h1>
         <p className="reset-password-subtitle">
           {isSent
-            ? 'Token reset password telah dibuat. Masukkan kata sandi baru Anda.'
-            : 'Masukkan email admin untuk membuat token reset password.'}
+            ? (linkToken
+              ? 'Buat kata sandi baru untuk akun admin Anda.'
+              : 'Token reset password telah dibuat. Masukkan kata sandi baru Anda.')
+            : 'Masukkan email admin untuk menerima tautan reset kata sandi.'}
         </p>
 
         {error && <div className="reset-password-error" role="alert">{error}</div>}
@@ -101,18 +114,19 @@ const ResetPassword = () => {
               />
             </label>
             <button type="submit" className="reset-password-submit-btn">
-              Buat token reset
+              Kirim tautan reset
             </button>
           </>
         ) : (
           <>
             <label className="reset-password-field">
-              Token reset password
+              {linkToken ? 'Tautan reset' : 'Token reset password'}
               <input
                 type="text"
                 name="token"
-                value={token}
-                readOnly
+                value={linkToken ? 'Tautan email terverifikasi' : token}
+                onChange={(event) => setToken(event.target.value)}
+                readOnly={Boolean(linkToken)}
                 spellCheck={false}
               />
             </label>
@@ -159,6 +173,15 @@ const ResetPassword = () => {
         )}
 
         <p className="reset-password-footer">
+          {linkToken && (
+            <button
+              type="button"
+              className="reset-password-link-btn"
+              onClick={() => navigate('/reset-password', { replace: true })}
+            >
+              Kirim tautan baru
+            </button>
+          )}{' '}
           <Link to="/login">Kembali ke masuk</Link>
         </p>
       </form>

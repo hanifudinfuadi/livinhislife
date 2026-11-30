@@ -5,6 +5,9 @@ import hashlib
 import hmac
 import os
 import secrets
+import smtplib
+from email.message import EmailMessage
+from email.utils import formataddr
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -200,9 +203,8 @@ async def login(request: Request, response: Response, data: AdminLogin):
     key = _login_key(data.email, request.client.host if request.client else "unknown")
     await _check_login_limit(db, key, now)
 
-    email_matches = hmac.compare_digest(data.email.strip().lower(), admin_email)
     password_matches = await run_in_threadpool(_verify_password, data.password, password_hash)
-    if not (email_matches and password_matches):
+    if not (data.email.strip().lower() == admin_email and password_matches):
         await _record_login_failure(db, key, now)
         raise HTTPException(status_code=401, detail="Email atau kata sandi tidak sesuai")
 
@@ -289,6 +291,65 @@ def _generate_password_hash(password: str, iterations: int = 600_000) -> str:
     return f"pbkdf2_sha256${iterations}${salt}${encoded}"
 
 
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _public_base_url(request: Request) -> str:
+    """Website address used inside emails (must be clickable by the recipient)."""
+    configured = os.getenv("SITE_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    return (os.getenv("FRONTEND_URL", "").strip().rstrip("/")) or str(request.base_url).rstrip("/")
+
+
+def _send_reset_email(to_address: str, reset_link: str) -> None:
+    """Send the reset link over SMTP (Yahoo/Gmail/any provider).
+
+    Credentials come from SMTP_HOST / SMTP_USER / SMTP_PASS. Port 465 uses
+    SSL, everything else (587) upgrades with STARTTLS. Raises on failure so
+    the caller can fall back instead of pretending an email went out.
+    """
+    host = os.getenv("SMTP_HOST", "").strip()
+    user = os.getenv("SMTP_USER", "").strip()
+    password = os.getenv("SMTP_PASS", "").strip()
+    if not host or not user or not password:
+        raise RuntimeError("SMTP is not configured")
+    port = int(os.getenv("SMTP_PORT", "465").strip() or "465")
+    sender = os.getenv("SMTP_FROM", "").strip() or user
+    message = EmailMessage()
+    message["Subject"] = "Reset kata sandi panel admin"
+    message["From"] = formataddr((os.getenv("SMTP_FROM_NAME", "Hanif Portfolio"), sender))
+    message["To"] = to_address
+    message.set_content(
+        "Halo,\n\n"
+        "Kami menerima permintaan untuk mengatur ulang kata sandi panel admin.\n"
+        f"Buka tautan berikut (berlaku {RESET_TOKEN_EXPIRY_MINUTES} menit):\n\n"
+        f"{reset_link}\n\n"
+        "Abaikan email ini bila Anda tidak meminta reset kata sandi.\n"
+    )
+    message.add_alternative(
+        f"""<div style="font-family:Georgia,serif;color:#1c1c1c;line-height:1.6">
+  <p>Halo,</p>
+  <p>Kami menerima permintaan untuk mengatur ulang kata sandi panel admin.</p>
+  <p><a href="{reset_link}" style="display:inline-block;padding:12px 22px;background:#1c1c1c;color:#fff;text-decoration:none;border-radius:6px">Atur ulang kata sandi</a></p>
+  <p style="font-size:13px;color:#666">Tautan berlaku {RESET_TOKEN_EXPIRY_MINUTES} menit. Abaikan email ini bila Anda tidak meminta reset kata sandi.</p>
+</div>""",
+        subtype="html",
+    )
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=20) as server:
+            server.login(user, password)
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(user, password)
+            server.send_message(message)
+
+
 async def _resolve_admin_password_hash(db, admin_email: str) -> str:
     """Return the password hash stored in DB if present, otherwise fall back to env."""
     user_doc = await db.users.find_one({"email": admin_email}, {"_id": 0, "password_hash": 1})
@@ -302,6 +363,16 @@ async def forgot_password(request: Request, data: ForgotPasswordRequest):
     admin_email = _admin_email()
     if not admin_email or data.email.strip().lower() != admin_email:
         raise HTTPException(status_code=404, detail="Email tidak ditemukan")
+    if not os.getenv("SMTP_HOST", "").strip() and not _env_flag("ALLOW_RESET_TOKEN_RESPONSE"):
+        # Never create a reset token that cannot be delivered: without email
+        # the token would only be reachable through the database owner.
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Pengiriman email reset belum aktif. Hubungi administrator untuk "
+                "mengatur ulang kata sandi."
+            ),
+        )
     db = get_db(request)
     now = datetime.now(timezone.utc)
     token = secrets.token_urlsafe(32)
@@ -314,11 +385,24 @@ async def forgot_password(request: Request, data: ForgotPasswordRequest):
         "used": False,
         "created_at": now,
     })
-    smtp_host = os.getenv("SMTP_HOST", "").strip()
-    if smtp_host:
-        # Email delivery would go here (SMTP/SendGrid/Brevo).
-        return {"message": "Link reset password telah dikirim ke email Anda."}
-    return {"message": "Token reset password telah dibuat.", "reset_token": token}
+    reset_link = f"{_public_base_url(request)}/reset-password?token={token}"
+    if os.getenv("SMTP_HOST", "").strip():
+        try:
+            await run_in_threadpool(_send_reset_email, admin_email, reset_link)
+            return {"message": "Link reset password telah dikirim ke email Anda."}
+        except Exception:  # noqa: BLE001 - SMTP down must not block the reset
+            pass
+    # Only expose the raw token when explicitly allowed (self-hosted setups
+    # without email). On public deployments it would let anyone reset the
+    # admin password.
+    if _env_flag("ALLOW_RESET_TOKEN_RESPONSE"):
+        return {"message": "Token reset password telah dibuat.", "reset_token": token}
+    return {
+        "message": (
+            "Email reset belum dapat dikirim karena layanan email belum aktif. "
+            "Hubungi administrator untuk mengatur ulang kata sandi."
+        )
+    }
 
 
 @router.post("/reset-password")
@@ -338,13 +422,36 @@ async def reset_password(request: Request, data: ResetPasswordRequest):
         raise HTTPException(status_code=400, detail="Token telah kadaluarsa atau sudah digunakan")
     admin_email = _admin_email()
     new_hash = _generate_password_hash(data.new_password)
-    await db.users.update_one(
+    result = await db.users.update_one(
         {"email": admin_email},
         {"$set": {"password_hash": new_hash, "updated_at": now}},
     )
+    if not result.matched_count:
+        # The login helper only reads users.password_hash when the document
+        # exists, so create/refresh it instead of silently resetting nothing.
+        await db.users.update_one(
+            {"email": admin_email},
+            {
+                "$set": {"password_hash": new_hash, "updated_at": now},
+                "$setOnInsert": {
+                    "user_id": f"admin_{secrets.token_hex(8)}",
+                    "email": admin_email,
+                    "name": os.getenv("ADMIN_NAME", "Admin"),
+                    "picture": None,
+                    "created_at": now,
+                },
+            },
+            upsert=True,
+        )
     await db.password_reset_tokens.update_one(
         {"token_hash": token_hash},
         {"$set": {"used": True}},
     )
-    await db.user_sessions.delete_many({"email": admin_email})
+    # Sessions are stored by user_id, not email, so revoke by the user's id;
+    # otherwise old tokens survive a password reset.
+    user_doc = await db.users.find_one({"email": admin_email}, {"_id": 0, "user_id": 1})
+    revoked = {"email": admin_email}
+    if user_doc and user_doc.get("user_id"):
+        revoked = {"user_id": user_doc["user_id"]}
+    await db.user_sessions.delete_many(revoked)
     return {"message": "Kata sandi telah direset. Silakan masuk dengan kata sandi baru."}

@@ -9,6 +9,17 @@ const QUICK_ACTIONS = [
   { id: 'improve', icon: '✍️', label: 'Perbaiki gaya', prompt: 'Perbaiki diksi, ritme, dan resonansi emosinya tanpa mengubah maksud saya.' },
   { id: 'upgrade', icon: '⬆️', label: 'Upgrade tulisan', prompt: 'Naikkan mutu naskah ini: pertajam imaji, ritme, dan kedalaman emosinya tanpa mengubah karakter dan maksud cerita saya.' },
   { id: 'recommend', icon: '🧭', label: 'Saran struktur', prompt: 'Berikan rekomendasi struktur, karakter, dan konflik untuk naskah ini.' },
+  { id: 'draft', icon: '📝', label: 'Tulis draf', prompt: 'Tulis draf prosa yang menyambung naskah ini dengan suara dan sudut pandang yang sama.' },
+];
+
+/* Bot pengganti: dipakai bila model AI sedang bermasalah (timeout/penuh). */
+const BOT_OPTIONS = [
+  { id: 'improve', label: 'Editor bahasa' },
+  { id: 'upgrade', label: 'Peningkat mutu' },
+  { id: 'draft', label: 'Penulis draf' },
+  { id: 'recommend', label: 'Ide & struktur' },
+  { id: 'analyze', label: 'Penilai naskah' },
+  { id: 'chat', label: 'Rekan diskusi' },
 ];
 
 const WELCOME = {
@@ -134,7 +145,7 @@ const Assessment = ({ data }) => {
   );
 };
 
-const MessageBubble = ({ message, draft, onApply, onDismiss, onAlternative }) => {
+const MessageBubble = ({ message, draft, onApply, onDismiss, onAlternative, onRetry }) => {
   const isUser = message.role === 'user';
   const revision = message.revision || '';
   const pending = Boolean(revision) && !message.pending;
@@ -142,6 +153,22 @@ const MessageBubble = ({ message, draft, onApply, onDismiss, onAlternative }) =>
     <article className={`wa-msg ${isUser ? 'wa-msg-user' : 'wa-msg-ai'}`}>
       <span className="wa-msg-role">{isUser ? 'Anda' : 'Novelist AI'}</span>
       <div className="wa-msg-body">{message.content}</div>
+
+      {!isUser && message.error && message.retry && (
+        <div className="wa-revision-actions">
+          <button type="button" className="wa-btn wa-btn-primary" onClick={() => onRetry(message.retry)} disabled={message.retrying}>
+            Coba lagi
+          </button>
+          <button
+            type="button"
+            className="wa-btn wa-btn-ghost"
+            onClick={() => onRetry({ ...message.retry, mode: 'draft' })}
+            disabled={message.retrying}
+          >
+            Coba sebagai penulis draf
+          </button>
+        </div>
+      )}
 
       {!isUser && message.notes?.length > 0 && (
         <ul className="wa-notes">
@@ -189,6 +216,7 @@ const WritingAssistant = () => {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState([WELCOME]);
   const [input, setInput] = useState('');
+  const [bot, setBot] = useState('chat');
   const [sessionId, setSessionId] = useState(() => {
     try { return window.localStorage.getItem(SESSION_KEY) || ''; } catch { return ''; }
   });
@@ -303,9 +331,12 @@ const WritingAssistant = () => {
     }
   };
 
-  const send = async (mode, text) => {
+  const send = async (mode, text, overrideText, isRetry = false) => {
     const prompt = (text || input).trim();
-    if (busy) return;
+    // Koreksi "Coba lagi" boleh berjalan walau `busy` masih true (bubble error
+    // dipasang sebelum finally selesai). Sebelumnya penjaga ini membuat tombol
+    // Coba lagi tidak bereaksi sama sekali.
+    if (busy && !isRetry) return;
     if (!prompt && !draft.trim()) {
       setStatus('Tulis naskah atau pertanyaan terlebih dahulu.');
       return;
@@ -316,9 +347,14 @@ const WritingAssistant = () => {
     }
     setStatus('');
     const outgoing = { role: 'user', content: prompt, mode };
-    const history = messages.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-20)
+    // Pesan error sebelumnya jangan ikut terkirim sebagai riwayat asisten,
+    // dan permintaan yang diulang tidak boleh masuk dua kali (user ganda).
+    const history = messages
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.error)
+      .filter((m) => !(m.role === 'user' && m.content === prompt))
+      .slice(-20)
       .map((m) => ({ role: m.role, content: m.content }));
-    const baseText = draft;
+    const baseText = overrideText !== undefined ? overrideText : draft;
     setMessages((prev) => [...prev, outgoing]);
     setInput('');
     setBusy(true);
@@ -337,7 +373,12 @@ const WritingAssistant = () => {
         }),
       });
       const data = await readText(res);
-      if (!res.ok) throw new Error(data.detail || 'Asisten gagal merespons.');
+      if (!res.ok) {
+        const detail = typeof data.detail === 'string' ? data.detail : 'Asisten gagal merespons.';
+        const retryAfter = Number(res.headers.get('Retry-After') || 0);
+        const wait = retryAfter > 0 ? ` Perkiraan pulih dalam ${Math.max(1, Math.round(retryAfter / 60))} menit.` : '';
+        throw new Error(`${detail}${wait}`);
+      }
       if (!sessionId && data.session_id) adoptSession(data.session_id);
       if (data.title) setTitle(data.title);
       setMessages((prev) => [...prev, {
@@ -354,10 +395,27 @@ const WritingAssistant = () => {
       setMessages((prev) => [...prev, {
         role: 'assistant',
         content: `Maaf, terjadi kendala saat menghubungi asisten: ${error.message}`,
+        error: true,
+        retrying: false,
+        retry: { mode, text: prompt, baseText },
       }]);
     } finally {
       setBusy(false);
     }
+  };
+
+  /* Coba lagi pesan yang gagal tanpa harus mengetik ulang.
+     Bubble error muncul sebelum `finally` sehingga `busy` masih true;
+     jadi status busy diabaikan lalu send() memasangnya kembali. */
+  const retryMessage = (retry) => {
+    if (!retry) return;
+    setMessages((prev) => prev.filter(
+      (m) => !(m.role === 'assistant' && m.retry === retry)
+        && !(m.role === 'user' && m.content === retry.text)
+    ));
+    setStatus('');
+    setBusy(false);
+    setTimeout(() => send(retry.mode, retry.text, retry.baseText, true), 0);
   };
 
   const applyRevision = (revision) => {
@@ -389,7 +447,7 @@ const WritingAssistant = () => {
   const handleKeyDown = (event) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      send('chat');
+      send(bot, input);
     }
   };
 
@@ -456,7 +514,7 @@ const WritingAssistant = () => {
             <div className="wa-library-item" key={item.session_id}>
               <button type="button" onClick={() => openSession(item.session_id)}>
                 <strong>{item.title}</strong>
-                <span>{item.preview || 'Kosong'}</span>
+                <span>{item.preview || (item.messages?.length ? `${item.messages.length} pesan` : 'Kosong')}</span>
               </button>
               <button type="button" className="wa-library-del" onClick={() => deleteSession(item.session_id)} aria-label="Hapus naskah">
                 ✕
@@ -525,10 +583,26 @@ const WritingAssistant = () => {
                 type="button"
                 key={action.id}
                 className="wa-quick-btn"
-                disabled={busy || !draft.trim()}
+                disabled={busy || (action.id !== 'draft' && !draft.trim())}
                 onClick={() => send(action.id, action.prompt)}
               >
                 <span aria-hidden="true">{action.icon}</span>{action.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="wa-bot-bar" role="group" aria-label="Pilih bot asisten">
+            <span className="wa-case-label">Bot</span>
+            {BOT_OPTIONS.map((option) => (
+              <button
+                type="button"
+                key={option.id}
+                className={`wa-case-btn ${bot === option.id ? 'is-active' : ''}`}
+                onClick={() => setBot(option.id)}
+                aria-pressed={bot === option.id}
+                title={`Kirim pesan berikutnya ke bot ${option.label}`}
+              >
+                {option.label}
               </button>
             ))}
           </div>
@@ -542,6 +616,7 @@ const WritingAssistant = () => {
                 onApply={applyRevision}
                 onDismiss={() => dismissRevision(message.revision)}
                 onAlternative={useAlternative}
+                onRetry={retryMessage}
               />
             ))}
             {busy && (
@@ -561,7 +636,7 @@ const WritingAssistant = () => {
               placeholder="Bicara bebas, mis. “paragraf kedua terlalu menjelaskan, bikin lebih diam-diam”"
               aria-label="Pesan untuk asisten"
             />
-            <button type="button" className="wa-btn wa-btn-primary wa-send" disabled={busy} onClick={() => send('chat')}>
+            <button type="button" className="wa-btn wa-btn-primary wa-send" disabled={busy} onClick={() => send(bot)}>
               {busy ? '…' : 'Kirim'}
             </button>
           </div>
