@@ -763,6 +763,9 @@ async def cleanup_mongodb(
     elif payload.action == "clear_sessions":
         res = await db.user_sessions.delete_many({})
         results["user_sessions_deleted"] = res.deleted_count
+    elif payload.action == "clear_users":
+        res = await db.users.delete_many({})
+        results["users_deleted"] = res.deleted_count
     elif payload.action == "clear_expired_reset_tokens":
         now = datetime.now(timezone.utc)
         res = await db.password_reset_tokens.delete_many(
