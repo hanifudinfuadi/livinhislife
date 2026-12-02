@@ -659,11 +659,27 @@ async def debug_test_login(request: Request):
     
     email_match = email.strip().lower() == admin_email
     
+    # Check DB for existing user
+    db_user_hash = None
+    try:
+        db = request.app.state.get_db()
+        user_doc = await db.users.find_one({"email": admin_email}, {"_id": 0, "password_hash": 1})
+        if user_doc and user_doc.get("password_hash"):
+            db_user_hash = user_doc["password_hash"]
+    except Exception as e:
+        db_user_hash = f"error: {e}"
+    
     password_matches = False
     hash_info = {}
-    if encoded_hash:
+    hash_source = "env"
+    hash_to_verify = encoded_hash
+    if db_user_hash:
+        hash_source = "db"
+        hash_to_verify = db_user_hash
+    
+    if hash_to_verify:
         try:
-            scheme, rounds, salt, expected = encoded_hash.split("$", 3)
+            scheme, rounds, salt, expected = hash_to_verify.split("$", 3)
             iterations = int(rounds)
             hash_info = {
                 "scheme": scheme,
@@ -687,6 +703,8 @@ async def debug_test_login(request: Request):
         "email": email,
         "admin_email_from_env": admin_email,
         "email_match": email_match,
+        "db_user_hash_source": hash_source,
+        "db_user_hash_prefix": (db_user_hash[:20] + "...") if db_user_hash else None,
         "password_matches": password_matches,
         "hash_info": hash_info,
         "both_ok": email_match and password_matches,
