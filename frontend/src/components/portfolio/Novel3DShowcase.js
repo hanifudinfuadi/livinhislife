@@ -25,25 +25,12 @@ const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${u
    texture.repeat — duplikasi tekstur itu bisa gagal dimuat di shader — tetapi
    lewat UV mesh: setiap sisi hanya mengambil jendela gambar yang relevan. */
 const PANORAMA_RATIO = 1.6;
-const SPLIT = { back: [0, 0.43], spine: [0.43, 0.05], front: [0.48, 0.52] };
 
 const isPanorama = (novel) => {
   const ratio = Number(novel?.metadata?.cover_ratio || 0);
   if (ratio) return ratio >= PANORAMA_RATIO;
   return novel?.images?.[0] === FALLBACK_COVER;
 };
-
-const uvRange = ([x, w]) => `uv.x = ${x} + uv.x * ${w};`;
-
-/* Sisipkan pergeseran UV sebelum shader memakai vUv, sehingga mesh menampilkan
-   jendela gambar tertentu (sampul depan / tulang / punggung). */
-const addUvShift = (range) => (shader) => {
-  shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>\n${range}`);
-};
-
-const UV_BACK = uvRange(SPLIT.back);
-const UV_SPINE = uvRange(SPLIT.spine);
-const UV_FRONT = uvRange(SPLIT.front);
 
 const descriptionOf = (novel) => {
   const description = novel?.description?.trim();
@@ -155,9 +142,10 @@ const BackgroundMusic = ({ src, autoplay }) => {
   );
 };
 
-/* Buku 3D utuh: sampul depan, sampul belakang, tulang buku, dan tepi halaman
-   dipanggil sebagai mesh terpisah dengan tekstur masing-masing, sehingga
-   admin dapat mengunggah sampul depan dan belakang secara terpisah. */
+/* Buku 3D utuh: sampul depan penuh (tanpa potongan), sampul belakang,
+   tulang buku, dan blok halaman tebal (~200 lembar) yang terlihat saat
+   buku diputar dari atas/bawah. Admin mengunggah sampul depan dan belakang
+   secara terpisah. */
 const Book = ({ frontCover, backCover, panorama }) => {
   const frontTex = useTexture(frontCover);
   const backTex = useTexture(backCover);
@@ -168,7 +156,7 @@ const Book = ({ frontCover, backCover, panorama }) => {
 
   const w = 2.04 * (panorama ? 1.55 : 1);
   const h = 3.08 * (panorama ? 1.55 : 1);
-  const depth = 0.18;
+  const depth = 0.22; // tebal buku ~200 halaman
   const frame = panorama ? { rotation: [0, -0.2, 0], scale: 1.12 } : { rotation: [0.04, -0.28, 0], scale: 1.35 };
 
   // Rotasi 360 derajat berturut-turut (pameran showcase)
@@ -182,33 +170,31 @@ const Book = ({ frontCover, backCover, panorama }) => {
 
   return (
     <group ref={group} rotation={frame.rotation} scale={frame.scale}>
-      {/* Sampul depan */}
+      {/* Sampul depan — penuh, tanpa potongan UV */}
       <mesh position={[0, 0, depth / 2]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={frontTex} onBeforeCompile={panorama ? addUvShift(UV_FRONT) : undefined} roughness={0.65} metalness={0.02} />
+        <meshStandardMaterial map={frontTex} roughness={0.65} metalness={0.02} />
       </mesh>
       {/* Sampul belakang */}
       <mesh position={[0, 0, -depth / 2]} rotation={[0, Math.PI, 0]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={backTex} onBeforeCompile={panorama ? addUvShift(UV_BACK) : undefined} roughness={0.65} metalness={0.02} />
+        <meshStandardMaterial map={backTex} roughness={0.65} metalness={0.02} />
       </mesh>
       {/* Tulang buku */}
       <mesh position={[-w / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
         <boxGeometry args={[depth, h, 0.04]} />
-        <meshStandardMaterial
-          map={panorama ? backTex : undefined}
-          onBeforeCompile={panorama ? addUvShift(UV_SPINE) : undefined}
-          color={panorama ? '#ffffff' : '#1c1c1e'}
-          roughness={0.75}
-        />
+        <meshStandardMaterial color="#1c1c1e" roughness={0.8} />
       </mesh>
-      {/* Tepi halaman di sisi berlawanan tulang */}
-      {!panorama && (
-        <mesh position={[w / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <boxGeometry args={[depth, h, 0.03]} />
-          <meshStandardMaterial color="#f5f5dc" roughness={0.95} />
-        </mesh>
-      )}
+      {/* Blok halaman tebal (~200 lembar) di sisi berlawanan tulang */}
+      <mesh position={[w / 2 + 0.01, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[depth - 0.04, h, 0.16]} />
+        <meshStandardMaterial color="#f5f5dc" roughness={0.95} />
+      </mesh>
+      {/* Tepi bawah halaman (bayangan volume) */}
+      <mesh position={[w / 2, h / 2 - 0.02, -depth / 4]} rotation={[Math.PI / 2, 0, 0]}>
+        <boxGeometry args={[depth - 0.04, w, 0.03]} />
+        <meshStandardMaterial color="#e8e8d0" roughness={0.9} />
+      </mesh>
     </group>
   );
 };
@@ -369,7 +355,11 @@ const Novel3DShowcase = () => {
                     <button type="button" className="btn-primary-3d" onClick={() => setShowSynopsis((open) => !open)} aria-expanded={showSynopsis}>
                       {showSynopsis ? 'Tutup sinopsis' : 'Tentang novel'}
                     </button>
-                    <a className="btn-secondary-3d" href={orderUrl}>Pre-order <span aria-hidden="true">→</span></a>
+                    {orderUrl.startsWith('http') ? (
+                      <a className="btn-secondary-3d" href={orderUrl} target="_blank" rel="noopener noreferrer">Pre-order <span aria-hidden="true">→</span></a>
+                    ) : (
+                      <a className="btn-secondary-3d" href={orderUrl}>Pre-order <span aria-hidden="true">→</span></a>
+                    )}
                   </div>
 
                   {showSynopsis && <div className="novel-synopsis"><p>{synopsis}</p></div>}
