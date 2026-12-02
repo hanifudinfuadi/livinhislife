@@ -644,6 +644,55 @@ async def debug_env_check():
     }
 
 
+@router.post("/debug/test-login")
+async def debug_test_login(request: Request):
+    """Temporary debug endpoint to test login verification."""
+    import hashlib, hmac, base64
+    from datetime import datetime, timezone
+    
+    body = await request.json()
+    email = body.get("email", "")
+    password = body.get("password", "")
+    
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    encoded_hash = os.getenv("ADMIN_PASSWORD_HASH", "")
+    
+    email_match = email.strip().lower() == admin_email
+    
+    password_matches = False
+    hash_info = {}
+    if encoded_hash:
+        try:
+            scheme, rounds, salt, expected = encoded_hash.split("$", 3)
+            iterations = int(rounds)
+            hash_info = {
+                "scheme": scheme,
+                "iterations": iterations,
+                "salt": salt[:8] + "...",
+                "expected_prefix": expected[:8] + "...",
+                "scheme_ok": scheme == "pbkdf2_sha256",
+                "iterations_ok": 300_000 <= iterations <= 2_000_000,
+            }
+            actual = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations
+            )
+            actual_b64 = base64.urlsafe_b64encode(actual).decode("ascii").rstrip("=")
+            password_matches = hmac.compare_digest(actual_b64, expected)
+            hash_info["password_matches"] = password_matches
+            hash_info["actual_prefix"] = actual_b64[:8] + "..."
+        except Exception as e:
+            hash_info["error"] = str(e)
+    
+    return {
+        "email": email,
+        "admin_email_from_env": admin_email,
+        "email_match": email_match,
+        "password_matches": password_matches,
+        "hash_info": hash_info,
+        "both_ok": email_match and password_matches,
+    }
+
+
 class CleanupRequest(BaseModel):
     action: str  # "report" | "clear_login_attempts" | "clear_sessions" | "clear_expired_reset_tokens"
     confirm: bool = False
