@@ -1,237 +1,179 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, useTexture } from '@react-three/drei';
-import { motion } from 'framer-motion';
 import './Novel3DShowcase.css';
-import AboutNovelModal from './AboutNovelModal';
 
-const BACKEND_URL = (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000');
-const asset = (file) => `${process.env.PUBLIC_URL}/images/novel/${file}`;
+const API_URL = typeof window !== 'undefined' ? window.location.origin : '';
+const FALLBACK_COVER = `${process.env.PUBLIC_URL}/images/novel/sampul-utuh.webp`;
+const DEFAULT_DESCRIPTION = 'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.';
+const DEFAULT_TAGLINE = 'Doa, Jalan, dan Rumah untuk Jiwa yang Pulang';
 
-function Book() {
-  const group = useRef();
-  const [front, back, spine] = useTexture([
-    asset('sampul-depan.webp'),
-    asset('sampul-belakang.webp'),
-    asset('punggung.webp'),
-  ]);
+const coverOf = (novel) => novel?.images?.[0] || FALLBACK_COVER;
+const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${url}`);
+const descriptionOf = (novel) => {
+  const description = novel?.description?.trim();
+  return description && description.toLowerCase() !== 'jansdja' ? description : DEFAULT_DESCRIPTION;
+};
 
+const Book = ({ cover }) => {
+  const front = useTexture(cover);
+  const back = useTexture(cover);
   front.flipY = true;
   back.flipY = true;
-  spine.flipY = false;
 
   return (
-    <group ref={group}>
-      <mesh position={[0, 0, 0.05]}>
-        <boxGeometry args={[2, 3, 0.02]} />
-        <meshStandardMaterial map={front} />
+    <group rotation={[0.04, -0.28, 0]} scale={1.35}>
+      {/* Front cover */}
+      <mesh position={[0, 0, 0.02]}>
+        <boxGeometry args={[2.04, 3.08, 0.04]} />
+        <meshStandardMaterial map={front} roughness={0.65} metalness={0.02} />
       </mesh>
-
-      <mesh position={[0, 0, -0.05]} rotation={[0, Math.PI, 0]}>
-        <boxGeometry args={[2, 3, 0.02]} />
-        <meshStandardMaterial map={back} />
+      {/* Back cover */}
+      <mesh position={[0, 0, -0.02]} rotation={[0, Math.PI, 0]}>
+        <boxGeometry args={[2.04, 3.08, 0.04]} />
+        <meshStandardMaterial map={back} roughness={0.65} metalness={0.02} />
       </mesh>
-
+      {/* Spine */}
       <mesh position={[-1.01, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[0.1, 3, 0.02]} />
-        <meshStandardMaterial map={spine} />
+        <boxGeometry args={[0.06, 3.08, 0.04]} />
+        <meshStandardMaterial color="#1c1c1e" roughness={0.9} />
       </mesh>
-
+      {/* Pages block */}
       <mesh position={[0.01, 0, 0]}>
-        <boxGeometry args={[1.98, 2.96, 0.08]} />
+        <boxGeometry args={[1.98, 3.04, 0.08]} />
         <meshStandardMaterial color="#f5f5dc" roughness={0.9} />
       </mesh>
     </group>
   );
-}
+};
 
-function BookScene() {
-  return (
-    <>
-      <PerspectiveCamera makeDefault position={[0, 0, 5]} fov={50} />
-      <OrbitControls
-        enableZoom
-        enablePan={false}
-        minDistance={3}
-        maxDistance={8}
-        minPolarAngle={Math.PI / 4}
-        maxPolarAngle={Math.PI / 1.5}
-        autoRotate
-        autoRotateSpeed={1}
-      />
-      <ambientLight intensity={0.7} />
-      <directionalLight position={[5, 5, 5]} intensity={1} />
-      <spotLight position={[-5, 5, 0]} angle={0.3} penumbra={1} intensity={0.5} />
+const BookCanvas = ({ cover }) => (
+  <div className="canvas-section-3d">
+    <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
+      <PerspectiveCamera makeDefault position={[0, 0, 6.2]} fov={42} />
+      <ambientLight intensity={1.15} />
+      <directionalLight position={[3, 4, 5]} intensity={1.35} />
+      <directionalLight position={[-4, -2, 2]} intensity={0.35} />
       <Suspense fallback={null}>
-        <Book />
+        <Book key={cover} cover={cover} />
       </Suspense>
-    </>
-  );
-}
+      <OrbitControls enablePan={false} enableZoom minDistance={4.2} maxDistance={9} />
+    </Canvas>
+    <p className="canvas-hint-3d">⌁ Drag untuk memutar · Scroll untuk zoom · Sentuh untuk berinteraksi</p>
+  </div>
+);
 
 const Novel3DShowcase = () => {
+  const [novels, setNovels] = useState([]);
+  const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
-  const [aboutOpen, setAboutOpen] = useState(false);
-  const [novel, setNovel] = useState(null);
+  const [showSynopsis, setShowSynopsis] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 1500);
+    let active = true;
 
-    fetch(`${BACKEND_URL}/api/portfolio/content?kind=novel&published_only=true`)
+    fetch(`${API_URL}/api/portfolio/content?kind=novel&published_only=true`)
       .then((response) => (response.ok ? response.json() : []))
-      .then((items) => setNovel(Array.isArray(items) ? items[0] || null : null))
-      .catch(() => {});
+      .then((items) => {
+        if (!active) return;
+        const publishedNovels = Array.isArray(items) ? items : [];
+        setNovels(publishedNovels);
+        setSelectedId(publishedNovels[0]?.content_id || '');
+      })
+      .catch(() => active && setNovels([]))
+      .finally(() => active && setLoading(false));
 
-    return () => clearTimeout(timer);
+    return () => { active = false; };
   }, []);
 
-  // Teks resmi buku. Deskripsi dibuat tetap agar placeholder dari data admin
-  // tidak tampil pada showcase.
-  const data = {
-    title: novel?.title?.trim() || 'Daftar Ibu yang Hebat',
-    author: novel?.metadata?.author?.trim() || 'Mohammad Hanifuddin Fuadi',
-    tagline: 'Doa, Jalan, dan Rumah untuk Jiwa yang Pulang',
-    description:
-      'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.',
-    specs: [
-      { label: 'Halaman', value: novel?.metadata?.pages || '150+' },
-      { label: 'Tahun', value: '2026' },
-      { label: 'Genre', value: novel?.category || 'Fiksi Religi' },
-      { label: 'Bahasa', value: 'Indonesia' },
-      { label: 'ISBN', value: novel?.metadata?.isbn || '978-xxx-xxxx' },
-      { label: 'Penerbit', value: novel?.metadata?.publisher || 'maghzapustaka' },
-    ],
-    price: 'Rp 135.000',
-    orderUrl: novel?.metadata?.order_url || '#contact',
+  const selectedNovel = useMemo(
+    () => novels.find((novel) => novel.content_id === selectedId) || novels[0],
+    [novels, selectedId]
+  );
+
+  const selectNovel = (contentId) => {
+    setSelectedId(contentId);
+    setShowSynopsis(false);
+    document.getElementById('novel-unggulan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  if (loading) return <main className="novel-library novel-library-loading" aria-live="polite">Menyiapkan showcase novel…</main>;
+
+  if (!selectedNovel) {
+    return (
+      <main className="novel-library novel-library-empty">
+        <div>
+          <p>Koleksi novel</p>
+          <h1>Karya baru akan segera hadir.</h1>
+          <span>Novel yang diterbitkan akan ditampilkan di sini.</span>
+        </div>
+      </main>
+    );
+  }
+
+  const description = descriptionOf(selectedNovel);
+  const synopsis = selectedNovel.body?.trim() || description;
+  const metadata = selectedNovel.metadata || {};
+  const tagline = metadata.tagline?.trim() || DEFAULT_TAGLINE;
+  const price = metadata.price?.trim() || 'Rp 135.000';
+  const orderUrl = metadata.order_url?.trim() || '#novel-unggulan';
+  const badge = metadata.badge?.trim() || 'Novel perdana - pre-order';
+  const author = metadata.author?.trim() || 'Mohammad Hanifuddin Fuadi';
+
   return (
-    <section className="novel-3d-showcase">
-      <div className="showcase-hero">
+    <main className="novel-library">
+      <section id="novel-unggulan" className="showcase-hero" aria-labelledby="featured-title">
         <div className="showcase-container">
-          <div className="canvas-section-3d">
-            {loading && (
-              <div className="canvas-loader">
-                <div className="loader-spinner" />
-                <p>Loading 3D Book...</p>
-              </div>
-            )}
+          <BookCanvas cover={mediaUrl(coverOf(selectedNovel))} />
 
-            <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
-              <BookScene />
-            </Canvas>
-
-            <div className="canvas-hint-3d">
-              <span>🖱️ Drag to rotate • Scroll to zoom • Touch to interact</span>
-            </div>
-          </div>
-
-          <motion.div
-            className="info-section"
-            initial={{ opacity: 0, x: 40 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.8, delay: 0.3 }}
-          >
-            <span className="info-badge">
-              {novel?.category || 'Novel Perdana - Pre-Order'}
-            </span>
-            <h1 className="info-title">Daftar Ibu yang Hebat</h1>
-            <p className="info-author">oleh {data.author}</p>
-            <p className="info-tagline">{data.tagline}</p>
-            <p className="info-description">{data.description}</p>
+          <div className="info-section">
+            <p className="info-badge">{badge}</p>
+            <h1 id="featured-title" className="info-title">{selectedNovel.title}</h1>
+            <p className="info-author">oleh {author}</p>
+            <p className="info-tagline">{tagline}</p>
+            <p className="info-description">{description}</p>
 
             <div className="info-price">
-              <span className="price-label">Harga Pre-Order</span>
-              <span className="price-value">{data.price}</span>
+              <span>Harga pre-order</span>
+              <strong>{price}</strong>
             </div>
 
             <div className="info-actions">
-              <button className="btn-primary-3d" onClick={() => setAboutOpen(true)}>
-                <span>Tentang Novel</span>
+              <button type="button" className="btn-primary-3d" onClick={() => setShowSynopsis((open) => !open)} aria-expanded={showSynopsis}>
+                {showSynopsis ? 'Tutup sinopsis' : 'Tentang novel'}
               </button>
-              <a className="btn-secondary-3d" href={data.orderUrl}>
-                <span>Pre-Order</span>
-                <span className="btn-arrow">→</span>
-              </a>
+              <a className="btn-secondary-3d" href={orderUrl}>Pre-order <span aria-hidden="true">→</span></a>
             </div>
-          </motion.div>
-        </div>
-      </div>
 
-      <div className="specs-section">
-        <div className="specs-container">
-          <h3 className="specs-title">Spesifikasi</h3>
-          <div className="specs-grid">
-            {data.specs.map((spec, index) => (
-              <motion.div
-                className="spec-item"
-                key={spec.label}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.5, delay: 0.1 * index }}
+            {showSynopsis && <div className="novel-synopsis"><p>{synopsis}</p></div>}
+          </div>
+        </div>
+      </section>
+
+      {novels.length > 1 && (
+        <section className="novel-shelf" aria-labelledby="shelf-title">
+          <div className="novel-shelf-heading">
+            <p>Koleksi terbitan</p>
+            <h2 id="shelf-title">Pilih novel lain</h2>
+          </div>
+          <div className="novel-grid">
+            {novels.map((novel) => (
+              <button
+                type="button"
+                className={`novel-card${novel.content_id === selectedNovel.content_id ? ' selected' : ''}`}
+                key={novel.content_id}
+                onClick={() => selectNovel(novel.content_id)}
+                aria-pressed={novel.content_id === selectedNovel.content_id}
               >
-                <span className="spec-label">{spec.label}</span>
-                <span className="spec-value">{spec.value}</span>
-              </motion.div>
+                <img src={mediaUrl(coverOf(novel))} alt={`Sampul ${novel.title}`} />
+                <span>{novel.title}</span>
+                {novel.category && <small>{novel.category}</small>}
+              </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      <div className="features-section">
-        <div className="features-container">
-          <h3 className="features-title">Mengapa Novel Ini Istimewa?</h3>
-          <div className="features-grid">
-            <motion.div
-              className="feature-card"
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-            >
-              <div className="feature-icon">🕌</div>
-              <h4 className="feature-title">Tema Spiritual</h4>
-              <p className="feature-description">
-                Mengangkat nilai-nilai keislaman dan makna pengorbanan seorang ibu dengan cara yang
-                menyentuh dan mendalam.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="feature-card"
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.2 }}
-            >
-              <div className="feature-icon">❤️</div>
-              <h4 className="feature-title">Ikatan Keluarga</h4>
-              <p className="feature-description">
-                Menggambarkan hubungan ibu dan anak yang kuat, mengajak pembaca merenungkan kasih
-                sayang orangtua.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="feature-card"
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.4 }}
-            >
-              <div className="feature-icon">🌟</div>
-              <h4 className="feature-title">Perjalanan Hidup</h4>
-              <p className="feature-description">
-                Kisah pencarian jati diri dan makna hidup melalui doa, jalan, dan rumah yang penuh
-                makna.
-              </p>
-            </motion.div>
-          </div>
-        </div>
-      </div>
-
-      <AboutNovelModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
-    </section>
+        </section>
+      )}
+    </main>
   );
 };
 
