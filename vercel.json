@@ -5,7 +5,8 @@
   "outputDirectory": "frontend/build",
   "functions": {
     "api/index.py": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "excludeFiles": "{backend/uploads/**,backend/venv/**,frontend/build/**,**/__pycache__/**,**/*.pyc}"
     }
   },
   "rewrites": [

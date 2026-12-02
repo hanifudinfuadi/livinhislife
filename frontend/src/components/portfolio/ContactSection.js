@@ -1,26 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import './ContactSection.css';
 
 const BACKEND_URL = (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000');
 
 const ContactSection = () => {
-  const [isVisible, setIsVisible] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', message: '' });
   const [notice, setNotice] = useState('');
   const [contactEmail, setContactEmail] = useState('');
-  const sectionRef = useRef(null);
 
   useEffect(() => {
     fetch(`${BACKEND_URL}/api/portfolio/settings`).then((response) => response.json()).then((settings) => setContactEmail(settings.contact_email || '')).catch(() => {});
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) setIsVisible(true);
-      },
-      { threshold: 0.3 }
-    );
-
-    if (sectionRef.current) observer.observe(sectionRef.current);
-    return () => observer.disconnect();
   }, []);
 
   const submitInquiry = async (event) => {
@@ -37,9 +26,8 @@ const ContactSection = () => {
 
   return (
     <section 
-      ref={sectionRef} 
       id="contact"
-      className={`contact-section ${isVisible ? 'visible' : ''}`}
+      className="contact-section"
     >
       <div className="contact-container">
         <div className="contact-content">

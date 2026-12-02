@@ -8,9 +8,9 @@ const AdminOverview = () => {
   return (
     <>
       <div className="admin-welcome">
-        <span className="admin-eyebrow">RUANG KERJA PRIBADI</span>
-        <h2>Selamat datang, Hanifudin.</h2>
-        <p>Kelola cerita, foto, dan fragments yang tampil di portfolio Anda.</p>
+        <span className="admin-eyebrow">RUANG KERJA PENULIS</span>
+        <h2>Kelola perjalanan novel Anda.</h2>
+        <p>Simpan draf, unggah sampul, lalu terbitkan setiap novel ke showcase publik.</p>
       </div>
 
       <div className="admin-cards">

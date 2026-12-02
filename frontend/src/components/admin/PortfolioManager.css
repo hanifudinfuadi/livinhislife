@@ -24,6 +24,7 @@
 }
 
 .portfolio-inquiries-head{display:flex;align-items:center;gap:20px;justify-content:space-between;flex-wrap:wrap}
+.portfolio-inquiries-actions{align-items:center;display:flex;flex-wrap:wrap;gap:10px}
 .portfolio-item-list article.portfolio-inquiry{flex-direction:column;align-items:stretch;gap:8px}
 .portfolio-inquiry-row{align-items:center;display:flex;gap:16px;justify-content:space-between}
 .portfolio-inquiry-row strong{flex:1}

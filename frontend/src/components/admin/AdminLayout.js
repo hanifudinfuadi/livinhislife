@@ -36,7 +36,7 @@ const AdminLayout = ({ user }) => {
             >
               ☰
             </button>
-            <h1 className="admin-layout-title">Studio Hanif</h1>
+            <h1 className="admin-layout-title">Studio Novel Hanif</h1>
           </div>
           <div className="admin-layout-user">
             <img
@@ -62,7 +62,7 @@ const AdminLayout = ({ user }) => {
               <span className="admin-sidebar-icon">🏠</span>
               <span className="admin-sidebar-text">
                 <strong>Ringkasan</strong>
-                <small>Ikhtisar ruang kerja</small>
+                <small>Ruang kerja novel</small>
               </span>
             </NavLink>
             {ADMIN_MENU.map((item) => (
@@ -80,7 +80,7 @@ const AdminLayout = ({ user }) => {
             ))}
           </nav>
           <button onClick={() => navigate('/portfolio')} className="admin-layout-back">
-            Lihat portfolio →
+            Lihat showcase novel →
           </button>
         </aside>
 
