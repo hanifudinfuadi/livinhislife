@@ -262,46 +262,9 @@ const BrandHeader = () => {
   );
 };
 
-/* Grid showcase: setiap novel terbit tampil sebagai kartu sampul yang
-   membuka detail utamanya saat diklik. */
-const NovelShowcaseGrid = ({ novels, selectedId, onSelect, loading }) => (
-  <section id="koleksi" className="showcase-showcase-section" aria-labelledby="showcase-showcase-title">
-    <div className="showcase-showcase-heading">
-      <p>Showcase novel</p>
-      <h2 id="showcase-showcase-title">Karya yang sedang dipamerkan</h2>
-    </div>
-    {loading ? (
-      <p className="showcase-showcase-state">Menyiapkan showcase novel…</p>
-    ) : novels.length ? (
-      <div className="novel-grid">
-        {novels.map((novel) => (
-          <button
-            type="button"
-            className={`novel-card${novel.content_id === selectedId ? ' selected' : ''}`}
-            key={novel.content_id}
-            onClick={() => onSelect(novel.content_id)}
-            aria-pressed={novel.content_id === selectedId}
-          >
-            <img
-              src={mediaUrl(coverOf(novel))}
-              alt={`Sampul ${novel.title}`}
-              loading="lazy"
-              style={isPanorama(novel) ? { objectPosition: '100% 50%' } : undefined}
-            />
-            <span style={{ fontFamily: titleFontOf(novel) }}>{novel.title}</span>
-            {novel.category && <small>{novel.category}</small>}
-          </button>
-        ))}
-      </div>
-    ) : (
-      <p className="showcase-showcase-state">Karya baru akan segera hadir.</p>
-    )}
-  </section>
-);
 
 const Novel3DShowcase = () => {
   const [novels, setNovels] = useState([]);
-  const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
   const [showSynopsis, setShowSynopsis] = useState(false);
 
@@ -314,7 +277,6 @@ const Novel3DShowcase = () => {
         if (!active) return;
         const publishedNovels = Array.isArray(items) ? items : [];
         setNovels(publishedNovels);
-        setSelectedId(publishedNovels[0]?.content_id || '');
       })
       .catch(() => active && setNovels([]))
       .finally(() => active && setLoading(false));
@@ -322,16 +284,7 @@ const Novel3DShowcase = () => {
     return () => { active = false; };
   }, []);
 
-  const selectedNovel = useMemo(
-    () => novels.find((novel) => novel.content_id === selectedId) || novels[0],
-    [novels, selectedId]
-  );
-
-  const selectNovel = (contentId) => {
-    setSelectedId(contentId);
-    setShowSynopsis(false);
-    document.getElementById('novel-unggulan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  const selectedNovel = useMemo(() => novels[0], [novels]);
 
   const description = selectedNovel ? descriptionOf(selectedNovel) : '';
   const synopsis = selectedNovel?.body?.trim() || description;
@@ -426,13 +379,6 @@ const Novel3DShowcase = () => {
             )}
           </div>
         </section>
-
-        <NovelShowcaseGrid
-          novels={novels}
-          selectedId={selectedId}
-          onSelect={selectNovel}
-          loading={loading}
-        />
 
         <ContactSection />
       </main>
