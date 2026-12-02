@@ -142,10 +142,9 @@ const BackgroundMusic = ({ src, autoplay }) => {
   );
 };
 
-/* Buku 3D utuh: sampul depan penuh (tanpa potongan), sampul belakang,
-   tulang buku, dan blok halaman tebal (~200 lembar) yang terlihat saat
-   buku diputar dari atas/bawah. Admin mengunggah sampul depan dan belakang
-   secara terpisah. */
+/* Buku 3D realistis: sampul depan & belakang menutupi halaman penuh,
+   blok kertas ~200 lembar terlihat di atas, bawah, dan sisi kanan,
+   tulang buku di sisi kiri. */
 const Book = ({ frontCover, backCover, panorama }) => {
   const frontTex = useTexture(frontCover);
   const backTex = useTexture(backCover);
@@ -156,7 +155,7 @@ const Book = ({ frontCover, backCover, panorama }) => {
 
   const w = 2.04 * (panorama ? 1.55 : 1);
   const h = 3.08 * (panorama ? 1.55 : 1);
-  const depth = 0.22; // tebal buku ~200 halaman
+  const depth = 0.26; // tebal buku ~200 halaman
   const frame = panorama ? { rotation: [0, -0.2, 0], scale: 1.12 } : { rotation: [0.04, -0.28, 0], scale: 1.35 };
 
   // Rotasi 360 derajat berturut-turut (pameran showcase)
@@ -170,40 +169,40 @@ const Book = ({ frontCover, backCover, panorama }) => {
 
   return (
     <group ref={group} rotation={frame.rotation} scale={frame.scale}>
-      {/* Sampul depan — penuh, tanpa potongan UV */}
-      <mesh position={[0, 0, depth / 2]}>
+      {/* Sampul depan — penuh, sedikit menutupi halaman di tepi kanan */}
+      <mesh position={[0.02, 0, depth / 2 + 0.02]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={frontTex} roughness={0.65} metalness={0.02} />
+        <meshStandardMaterial map={frontTex} roughness={0.6} metalness={0.02} />
       </mesh>
-      {/* Sampul belakang */}
-      <mesh position={[0, 0, -depth / 2]} rotation={[0, Math.PI, 0]}>
+      {/* Sampul belakang — penuh */}
+      <mesh position={[-0.02, 0, -depth / 2 - 0.02]} rotation={[0, Math.PI, 0]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={backTex} roughness={0.65} metalness={0.02} />
+        <meshStandardMaterial map={backTex} roughness={0.6} metalness={0.02} />
       </mesh>
-      {/* Tulang buku */}
-      <mesh position={[-w / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[depth, h, 0.04]} />
-        <meshStandardMaterial color="#1c1c1e" roughness={0.8} />
+      {/* Tulang buku di sisi kiri */}
+      <mesh position={[-w / 2 + depth / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[depth, h + 0.08, 0.04]} />
+        <meshStandardMaterial color="#141414" roughness={0.85} />
       </mesh>
-      {/* Blok halaman tebal (~200 lembar) di sisi berlawanan tulang */}
-      <mesh position={[w / 2 + 0.01, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[depth - 0.04, h, 0.16]} />
-        <meshStandardMaterial color="#f5f5dc" roughness={0.95} />
+      {/* Blok halaman tebal (~200 lembar) */}
+      <mesh position={[w / 2 - depth / 4, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[depth - 0.08, h + 0.08, depth - 0.08]} />
+        <meshStandardMaterial color="#f7f3e8" roughness={0.95} />
       </mesh>
-      {/* Tepi atas halaman (tumpukan kertas ~200 lembar) */}
-      <mesh position={[w / 2 + 0.01, h / 2 - 0.02, 0]} rotation={[0, Math.PI / 2, Math.PI / 2]}>
-        <boxGeometry args={[depth - 0.04, 0.04, 0.16]} />
-        <meshStandardMaterial color="#e8e8d0" roughness={0.9} />
+      {/* Tepi atas halaman */}
+      <mesh position={[w / 2 - depth / 4, h / 2 - depth / 8, 0]} rotation={[0, Math.PI / 2, Math.PI / 2]}>
+        <boxGeometry args={[depth - 0.08, 0.06, depth - 0.08]} />
+        <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
       </mesh>
-      {/* Tepi bawah halaman (tumpukan kertas ~200 lembar) */}
-      <mesh position={[w / 2 + 0.01, -h / 2 + 0.02, 0]} rotation={[0, Math.PI / 2, Math.PI / 2]}>
-        <boxGeometry args={[depth - 0.04, 0.04, 0.16]} />
-        <meshStandardMaterial color="#e0d8b8" roughness={0.9} />
+      {/* Tepi bawah halaman */}
+      <mesh position={[w / 2 - depth / 4, -h / 2 + depth / 8, 0]} rotation={[0, Math.PI / 2, Math.PI / 2]}>
+        <boxGeometry args={[depth - 0.08, 0.06, depth - 0.08]} />
+        <meshStandardMaterial color="#d9cfa8" roughness={0.9} />
       </mesh>
-      {/* Tepi sisi kanan halaman (volume kertas) */}
-      <mesh position={[w / 2 + depth / 2 - 0.03, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[0.04, h, 0.16]} />
-        <meshStandardMaterial color="#e8e8d0" roughness={0.9} />
+      {/* Tepi sisi kanan halaman (fore-edge) */}
+      <mesh position={[w / 2 + depth / 4 - 0.04, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[0.05, h + 0.08, depth - 0.08]} />
+        <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
       </mesh>
     </group>
   );
