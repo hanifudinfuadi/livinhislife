@@ -12,7 +12,7 @@ const categories = [
   { kind: 'creative', label: 'Tulisan Kreatif' },
   { kind: 'novel', label: 'Novel Resmi' },
 ];
-const fresh = { title: '', category: '', description: '', body: '', images: [], metadata: {}, published: false, music_url: '', music_title: '', intro_video: '', font: '' };
+const fresh = { title: '', category: '', description: '', body: '', images: [], metadata: { autoplay_video: false, autoplay_music: false }, published: false, music_url: '', music_title: '', intro_video: '', font: '' };
 
 const FONTS = [
   { value: '', label: 'Bawaan (Georgia)', family: 'Georgia, Times New Roman, serif' },
@@ -59,6 +59,20 @@ const PortfolioManager = ({ channel }) => {
     setItems(await response.json());
   };
 
+  // Admin bisa membuka langsung tautan /admin/contact tanpa lewat menu,
+  // jadi pesan perlu dimuat di sisinya sendiri, bukan hanya saat render.
+  const reloadInquiries = async () => {
+    try {
+      const response = await fetch(`${API}/api/portfolio/inquiries`, { credentials: 'include' });
+      if (response.status === 401 || response.status === 403) throw new Error('Sesi berakhir. Silakan masuk ulang.');
+      if (!response.ok) throw new Error('Gagal memuat pesan.');
+      const data = await response.json();
+      setInquiries(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setNotice(error.message || 'Gagal memuat pesan.');
+    }
+  };
+
   useEffect(() => {
     if (channel === 'media') {
       setKind('media');
@@ -74,7 +88,7 @@ const PortfolioManager = ({ channel }) => {
       reloadItems(kind).catch((error) => setNotice(error.message));
     }
     if (channel === 'hero' || channel === 'story') fetch(`${API}/api/portfolio/settings`).then((r) => r.json()).then(setSettings).catch(() => {});
-    if (channel === 'contact') fetch(`${API}/api/portfolio/inquiries`, { credentials: 'include' }).then((r) => r.json()).then((data) => setInquiries(Array.isArray(data) ? data : [])).catch(() => setNotice('Gagal memuat pesan.'));
+    if (channel === 'contact') reloadInquiries();
   }, [channel, kind]);
 
   useEffect(() => () => { queue.forEach((entry) => URL.revokeObjectURL(entry.url)); }, []);
@@ -333,7 +347,7 @@ const PortfolioManager = ({ channel }) => {
     {channel === 'hero' ? <><label>Judul utama<input value={settings.hero_title || ''} onChange={(e) => setSettings({ ...settings, hero_title: e.target.value })} /></label><label>Teks pengantar<textarea rows="4" value={settings.hero_subtitle || ''} onChange={(e) => setSettings({ ...settings, hero_subtitle: e.target.value })} /></label></> : <><label>Tentang saya<textarea rows="5" value={settings.about_text || ''} onChange={(e) => setSettings({ ...settings, about_text: e.target.value })} /></label><label>Email connect<input type="email" value={settings.contact_email || ''} onChange={(e) => setSettings({ ...settings, contact_email: e.target.value })} /></label></>}
     <button className="admin-card-btn admin-card-btn-active">Simpan perubahan</button>{notice && <p>{notice}</p>}</form></section>;
 
-  if (channel === 'contact') return <section className="portfolio-manager"><div className="portfolio-inquiries-head"><div><h2>Pesan pengunjung</h2><p>{inquiries.length} pesan masuk</p></div><button type="button" className="admin-card-btn admin-card-btn-active" onClick={exportInquiriesToExcel} disabled={!inquiries.length}>⬇ Unduh Excel</button></div><div className="portfolio-item-list">{inquiries.map((item) => <article className="portfolio-inquiry" key={item.inquiry_id}><div className="portfolio-inquiry-row"><strong>{item.type === 'novel_order' ? '🛒 Pesanan Novel · ' : ''}{item.name} · {item.email}{item.phone ? ` · ${item.phone}` : ''}</strong><button type="button" className="portfolio-inquiry-delete" onClick={() => deleteInquiry(item.inquiry_id)}>Hapus</button></div>{item.subject && <p><em>{item.subject}</em></p>}{item.details?.quantity && <p>Jumlah: {item.details.quantity}{item.details?.address ? ` · Alamat: ${item.details.address}` : ''}</p>}<p>{item.message}</p><small>{new Date(item.created_at).toLocaleString('id-ID')}</small></article>)}{!inquiries.length && <p>Belum ada pesan.</p>}</div>{notice && <p role="status">{notice}</p>}</section>;
+  if (channel === 'contact') return <section className="portfolio-manager"><div className="portfolio-inquiries-head"><div><h2>Pesan pengunjung</h2><p>{inquiries.length} pesan masuk · diskusi cerita dari form kontak showcase</p></div><div className="portfolio-inquiries-actions"><button type="button" className="portfolio-upload-btn" onClick={reloadInquiries}>Muat ulang</button><button type="button" className="admin-card-btn admin-card-btn-active" onClick={exportInquiriesToExcel} disabled={!inquiries.length}>⬇ Unduh Excel</button></div></div><div className="portfolio-item-list">{inquiries.map((item) => <article className="portfolio-inquiry" key={item.inquiry_id}><div className="portfolio-inquiry-row"><strong>{item.type === 'novel_order' ? '🛒 Pesanan Novel · ' : ''}{item.name} · {item.email}{item.phone ? ` · ${item.phone}` : ''}</strong><button type="button" className="portfolio-inquiry-delete" onClick={() => deleteInquiry(item.inquiry_id)}>Hapus</button></div>{item.subject && <p><em>{item.subject}</em></p>}{item.details?.quantity && <p>Jumlah: {item.details.quantity}{item.details?.address ? ` · Alamat: ${item.details.address}` : ''}</p>}<p>{item.message}</p><small>{new Date(item.created_at).toLocaleString('id-ID')}</small></article>)}{!inquiries.length && <p>Belum ada pesan.</p>}</div>{notice && <p role="status">{notice}</p>}</section>;
 
   const mediaMode = channel === 'media';
   const availableCategories = channel === 'novel' ? categories.filter((entry) => entry.kind === 'novel') : categories;
@@ -341,7 +355,7 @@ const PortfolioManager = ({ channel }) => {
 
   return <section className="portfolio-manager">
     <h2>{mediaMode ? 'Pustaka media' : channel === 'novel' ? 'Koleksi novel resmi' : 'Fragments & dokumentasi portfolio'}</h2>
-    <p>Dokumentasi acara seperti wedding atau lamaran dapat memuat banyak foto dalam satu showcase. Pilih lebih dari 10 foto saat mengunggah, atur posisi tiap foto sebelum diunggah.</p>
+    <p>Tambahkan setiap novel yang akan diterbitkan. Gambar pertama menjadi sampul pada showcase publik; gunakan status draf hingga novel siap ditampilkan.</p>
     {!mediaMode && <div className="portfolio-category-tabs">{availableCategories.map((entry) => <button key={entry.kind} className={kind === entry.kind ? 'active' : ''} onClick={() => changeKind(entry.kind)}>{entry.label}</button>)}</div>}
 
     {editing && (
@@ -353,7 +367,7 @@ const PortfolioManager = ({ channel }) => {
 
     <form className="portfolio-form" onSubmit={save}>
       <label>Judul<input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
-      <label>{mediaMode ? 'Nama koleksi' : 'Kategori'}<input required value={form.category} placeholder={kind === 'documentation' ? 'Wedding, lamaran, perjalanan…' : kind === 'creative' ? 'Novel, cerpen, puisi, esai…' : 'Fiksi religi, fiksi kontemporer…'} onChange={(e) => setForm({ ...form, category: e.target.value })} /></label>
+      <label>{mediaMode ? 'Nama koleksi' : 'Genre'}<input required value={form.category} placeholder="Fiksi religi, fiksi kontemporer…" onChange={(e) => setForm({ ...form, category: e.target.value })} /></label>
       <label>Jenis font (opsional)
         <select value={form.font || ''} onChange={(e) => setForm({ ...form, font: e.target.value })}>
           <option value="">Bawaan (Georgia)</option>
@@ -362,15 +376,15 @@ const PortfolioManager = ({ channel }) => {
           ))}
         </select>
       </label>
-      <label>Ringkasan<textarea rows="3" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-      <label>Isi / cerita lengkap<textarea rows="8" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
+      <label>Deskripsi singkat<textarea rows="3" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+      <label>Sinopsis lengkap<textarea rows="8" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
 
       <div className="portfolio-upload-row">
         <input ref={fileInput} type="file" accept="image/*" multiple onChange={handleFilesChosen} hidden />
         <button type="button" className="portfolio-upload-btn" onClick={() => fileInput.current?.click()}>
-          {pendingCount ? `Pilih foto lagi (${pendingCount} menunggu)` : 'Pilih foto untuk diunggah'}
+          {pendingCount ? `Pilih sampul lagi (${pendingCount} menunggu)` : 'Unggah sampul novel'}
         </button>
-        <span className="portfolio-upload-note">Setelah memilih, Anda bisa menggeser dan memperbesar tiap foto sebelum diunggah.</span>
+        <span className="portfolio-upload-note">Gambar pertama dipakai sebagai sampul utama. Atur posisi gambar sebelum diunggah.</span>
       </div>
 
       {!!form.images.length && (
@@ -402,7 +416,7 @@ const PortfolioManager = ({ channel }) => {
         </>
       )}
 
-      {kind === 'novel' && <div className="portfolio-extra-fields"><label>Jumlah halaman<input value={form.metadata.pages || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, pages: e.target.value } })} /></label><label>ISBN<input value={form.metadata.isbn || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, isbn: e.target.value } })} /></label><label>Penerbit<input value={form.metadata.publisher || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, publisher: e.target.value } })} /></label><label>Tautan pemesanan<input value={form.metadata.order_url || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, order_url: e.target.value } })} /></label></div>}
+      {kind === 'novel' && <div className="portfolio-extra-fields"><label>Nama penulis<input value={form.metadata.author || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, author: e.target.value } })} /></label><label>Tagline<input value={form.metadata.tagline || ''} placeholder="Doa, Jalan, dan Rumah untuk Jiwa yang Pulang" onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, tagline: e.target.value } })} /></label><label>Label status<input value={form.metadata.badge || ''} placeholder="Novel perdana - pre-order" onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, badge: e.target.value } })} /></label><label>Harga<input value={form.metadata.price || ''} placeholder="Rp 135.000" onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, price: e.target.value } })} /></label><label>Jumlah halaman<input value={form.metadata.pages || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, pages: e.target.value } })} /></label><label>ISBN<input value={form.metadata.isbn || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, isbn: e.target.value } })} /></label><label>Penerbit<input value={form.metadata.publisher || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, publisher: e.target.value } })} /></label><label>Tautan pemesanan<input value={form.metadata.order_url || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, order_url: e.target.value } })} /></label></div>}
       <label>Lagu pengantar (opsional)
         <input value={form.music_url || ''} placeholder="Kosongkan untuk memakai lagu bawaan, atau isi URL audio" onChange={(e) => setForm({ ...form, music_url: e.target.value })} />
       </label>
@@ -428,11 +442,13 @@ const PortfolioManager = ({ channel }) => {
         {form.intro_video && <button type="button" className="portfolio-photo-remove" onClick={() => setForm({ ...form, intro_video: '' })}>Hapus video</button>}
         <span className="portfolio-upload-note">MP4/WebM, maksimal 100 MB — diunggah bertahap agar lolos batas server.</span>
       </div>
-      <label className="portfolio-publish"><input type="checkbox" checked={form.published} onChange={(e) => setForm({ ...form, published: e.target.checked })} /> Tampilkan di portfolio publik</label>
+      <label className="portfolio-publish"><input type="checkbox" checked={form.metadata.autoplay_video} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, autoplay_video: e.target.checked } })} /> Putar video cuplikan otomatis saat dibuka (autoplay & loop)</label>
+      <label className="portfolio-publish"><input type="checkbox" checked={form.metadata.autoplay_music} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, autoplay_music: e.target.checked } })} /> Putar lagu pengantar otomatis saat dibuka (autoplay & loop)</label>
+      <label className="portfolio-publish"><input type="checkbox" checked={form.published} onChange={(e) => setForm({ ...form, published: e.target.checked })} /> Terbitkan di showcase publik</label>
       <div className="portfolio-form-actions"><button className="admin-card-btn admin-card-btn-active" disabled={busy}>{busy ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Simpan konten'}</button>{editing && <button type="button" onClick={cancelEdit}>Batal</button>}</div>{notice && <p role="status">{notice}</p>}
     </form>
 
-    <h3>Konten tersimpan</h3><div className="portfolio-item-list">{items.map((item) => <article key={item.content_id}><div><strong>{item.title}</strong><span>{item.published ? 'Terbit' : 'Draf'} · {item.category} · {(item.images || []).length} foto</span></div><div className="portfolio-item-actions"><button onClick={() => edit(item)}>Edit</button><button onClick={() => remove(item)}>Hapus</button></div></article>)}{!items.length && <p>Belum ada konten pada kategori ini.</p>}</div>
+    <h3>Daftar novel</h3><div className="portfolio-item-list">{items.map((item) => <article key={item.content_id}><div><strong>{item.title}</strong><span>{item.published ? 'Terbit' : 'Draf'} · {item.category} · {(item.images || []).length} sampul</span></div><div className="portfolio-item-actions"><button onClick={() => edit(item)}>Edit</button><button onClick={() => remove(item)}>Hapus</button></div></article>)}{!items.length && <p>Belum ada novel. Tambahkan novel pertama Anda di formulir di atas.</p>}</div>
 
     {cropper && (
       <ImageCropper
