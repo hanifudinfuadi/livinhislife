@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, PerspectiveCamera, useTexture } from '@react-three/drei';
+import { Canvas, useFrame, useLoader } from '@react-three/fiber';
+import { OrbitControls, PerspectiveCamera } from '@react-three/drei';
+import * as THREE from 'three';
 import ContactSection from './ContactSection';
 import PortfolioFooter from './PortfolioFooter';
 import './Novel3DShowcase.css';
@@ -17,18 +18,40 @@ const FONTS = {
 };
 const titleFontOf = (novel) => FONTS[novel?.font] || "Georgia, 'Times New Roman', serif";
 
-const coverOf = (novel) => novel?.metadata?.full_cover || novel?.images?.[0] || FALLBACK_COVER;
 const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${url}`);
 
-/* Sampul panorama (punggung · tulang buku · depan) tidak dipotong lewat
-   texture.repeat — duplikasi tekstur itu bisa gagal dimuat di shader — tetapi
-   lewat UV mesh: setiap sisi hanya mengambil jendela gambar yang relevan. */
+/* Sampul yang dipakai buku 3D. Admin bisa mengunggah satu gambar panorama
+   (belakang · tulang · depan) atau sampul depan terpisah; sampul panorama
+   selalu diutamakan karena paling setia pada desain cover aslinya. */
+const coverOf = (novel) => (
+  novel?.metadata?.front_cover
+  || novel?.metadata?.full_cover
+  || novel?.images?.[0]
+  || FALLBACK_COVER
+);
+
 const PANORAMA_RATIO = 1.6;
 
-const isPanorama = (novel) => {
+/* Jenis sampul ditandai admin lewat metadata.cover_type ("panorama" untuk satu
+   gambar utuh, "front" untuk sampul depan saja). Bila belum ditandai, rasio
+   gambar dipakai sebagai tebakan: panorama jauh lebih lebar daripada buku. */
+const coverTypeOf = (novel) => {
+  const type = novel?.metadata?.cover_type;
+  if (type === 'panorama' || type === 'front') return type;
   const ratio = Number(novel?.metadata?.cover_ratio || 0);
-  if (ratio) return ratio >= PANORAMA_RATIO;
-  return novel?.images?.[0] === FALLBACK_COVER;
+  if (ratio) return ratio >= PANORAMA_RATIO ? 'panorama' : 'front';
+  const cover = novel?.metadata?.front_cover || novel?.images?.[0] || '';
+  return cover === FALLBACK_COVER ? 'panorama' : 'front';
+};
+
+const isPanorama = (novel) => coverTypeOf(novel) === 'panorama';
+void isPanorama;
+
+/* Porsi bagian belakang pada gambar panorama. Default 42% (sesuai sampul
+   "sampul utuh"); admin dapat menyesuaikan lewat metadata.spine_ratio. */
+const splitOf = (novel) => {
+  const back = Math.min(0.46, Math.max(0.32, Number(novel?.metadata?.spine_ratio) || 0.42));
+  return { back, front: 1 - back };
 };
 
 const descriptionOf = (novel) => {
@@ -76,7 +99,6 @@ const VideoClip = ({ src, autoplay }) => {
           muted
           playsInline
           onError={() => setBlocked(true)}
-          playsInline
         >
           <source src={mediaUrl(src)} type="video/mp4" />
           Browser Anda tidak mendukung pemutaran video.
@@ -141,91 +163,199 @@ const BackgroundMusic = ({ src, autoplay }) => {
   );
 };
 
-/* Buku 3D realistis: satu sampul penuh digunakan untuk depan, belakang,
-   dan punggung. Blok kertas ~200 lembar terlihat di atas, bawah, dan sisi kanan. */
-const Book = ({ cover, panorama }) => {
-  const tex = useTexture(cover);
-  tex.flipY = true;
+/* ==========================================================================
+   Buku 3D
+   ========================================================================== */
 
-  const group = React.useRef();
+/* Geser UV per mesh sehingga satu gambar sampul penuh dapat dipotong untuk
+   depan, punggung, dan belakang tanpa perlu tiga file tekstur terpisah. */
+const uvShift = ([x, wdt]) => (shader) => {
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <uv_vertex>',
+    `#include <uv_vertex>\nvUv.x = ${x} + vUv.x * ${wdt};`
+  );
+};
 
-  const w = 2.04 * (panorama ? 1.55 : 1);
-  const h = 3.08 * (panorama ? 1.55 : 1);
-  const depth = 0.34; // tebal total buku ~200 halaman
-  const spineThickness = 0.08;
-  const pageThickness = depth - 0.10;
-  const frame = panorama ? { rotation: [0, -0.2, 0], scale: 1.12 } : { rotation: [0.04, -0.28, 0], scale: 1.35 };
+function useImageTexture(url) {
+  const texture = useLoader(THREE.TextureLoader, url);
+  useEffect(() => {
+    if (!texture) return;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.needsUpdate = true;
+  }, [texture]);
+  return texture;
+}
 
-  // Rotasi 360 derajat berturut-turut (pameran showcase)
-  useFrame(({ clock }) => {
+const PAPER_SIDE = '#f4efe2';
+const PAPER_EDGE = '#e7dfcd';
+const PAPER_GRAIN = '#d8cdae';
+
+const Book = ({ cover, coverType, split, author }) => {
+  const coverTexture = useImageTexture(cover);
+  const group = useRef();
+  const drag = useRef({ active: false, id: null, x: 0, y: 0, angle: 0, tilt: 0 });
+  const autoRotate = useRef(true);
+  const angle = useRef(-0.36);
+  const targetAngle = useRef(-0.36);
+  const tilt = useRef(0.05);
+  const targetTilt = useRef(0.05);
+
+  const w = 2.0;
+  const h = 3.06;
+  const board = 0.05; // tebal papan sampul
+  const depth = 0.30; // tebal total buku ~200 halaman
+  const spineWidth = 0.04;
+  const pagesWidth = w - spineWidth;
+
+  // UV range untuk masing-masing sisi dari satu gambar sampul penuh
+  // (kiri ke kanan: belakang · punggung · depan)
+  const backRatio = split?.back ?? 0.42;
+  const spineRatio = 0.05;
+  const UV_BACK = [0, backRatio];
+  const UV_SPINE = [backRatio, backRatio + spineRatio];
+  const UV_FRONT = [backRatio + spineRatio, 1.0];
+
+  const pageCenterX = spineWidth / 2 + pagesWidth / 2;
+
+  // Rotasi lambat yang berhenti saat buku dipegang, lalu berlanjut lagi.
+  useFrame((_, delta) => {
+    if (autoRotate.current) targetAngle.current = angle.current + delta * 0.26;
+    angle.current += (targetAngle.current - angle.current) * Math.min(1, delta * 10);
+    tilt.current += (targetTilt.current - tilt.current) * Math.min(1, delta * 10);
     if (group.current) {
-      const t = clock.elapsedTime;
-      const angle = (t % 10) / 10 * Math.PI * 2;
-      group.current.rotation.y = frame.rotation[1] + angle;
+      group.current.rotation.y = angle.current;
+      group.current.rotation.x = tilt.current;
     }
   });
 
-  // Posisi tengah blok halaman (di kanan tulang)
-  const pageCenterX = w / 2 - pageThickness / 2 - spineThickness;
+  const onPointerDown = (event) => {
+    event.stopPropagation();
+    event.target.setPointerCapture?.(event.pointerId);
+    drag.current = {
+      active: true,
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      angle: angle.current,
+      tilt: tilt.current,
+    };
+    autoRotate.current = false;
+  };
+
+  const onPointerMove = (event) => {
+    const state = drag.current;
+    if (!state.active || state.id !== event.pointerId) return;
+    event.stopPropagation();
+    targetAngle.current = state.angle + (event.clientX - state.x) * 0.012;
+    targetTilt.current = Math.max(-0.4, Math.min(0.4, state.tilt + (event.clientY - state.y) * 0.004));
+  };
+
+  const endDrag = (event) => {
+    if (!drag.current.active) return;
+    event.stopPropagation();
+    drag.current.active = false;
+    angle.current = targetAngle.current;
+    tilt.current = targetTilt.current;
+  };
 
   return (
-    <group ref={group} rotation={frame.rotation} scale={frame.scale}>
-      {/* Sampul depan — penuh */}
-      <mesh position={[0, 0, depth / 2 + 0.01]}>
+    <group
+      ref={group}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerLeave={endDrag}
+      onPointerCancel={endDrag}
+    >
+      {/* Blok kertas: sedikit lebih kecil dari sampul (seperti buku jilid lem). */}
+      <mesh position={[pageCenterX, 0, -0.01]}>
+        <boxGeometry args={[pagesWidth + 0.015, h - 0.07, depth]} />
+        <meshStandardMaterial color={PAPER_SIDE} roughness={0.95} />
+      </mesh>
+
+      {/* Papan sampul depan & belakang (kertas greyboard di bawah cover). */}
+      <mesh position={[pageCenterX, 0, depth / 2 + board / 2]}>
+        <boxGeometry args={[w, h, board]} />
+        <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
+      </mesh>
+      <mesh position={[pageCenterX, 0, -depth / 2 - board / 2]}>
+        <boxGeometry args={[w, h, board]} />
+        <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
+      </mesh>
+
+      {/* Sampul depan — potongan kanan dari gambar sampul penuh. */}
+      <mesh position={[pageCenterX, 0, depth / 2 + board + 0.002]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={tex} roughness={0.6} metalness={0.02} />
+        <meshStandardMaterial map={coverTexture} onBeforeCompile={uvShift(UV_FRONT)} roughness={0.6} metalness={0.02} />
       </mesh>
-      {/* Sampul belakang — penuh */}
-      <mesh position={[0, 0, -depth / 2 - 0.01]} rotation={[0, Math.PI, 0]}>
+
+      {/* Sampul belakang — potongan kiri dari gambar sampul penuh. */}
+      <mesh position={[pageCenterX, 0, -depth / 2 - board - 0.002]} rotation={[0, Math.PI, 0]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={tex} roughness={0.6} metalness={0.02} />
+        <meshStandardMaterial map={coverTexture} onBeforeCompile={uvShift(UV_BACK)} roughness={0.6} metalness={0.02} />
       </mesh>
-      {/* Tulang buku di sisi kiri — memakai tekstur cover yang sama */}
-      <mesh position={[-w / 2 + spineThickness / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[spineThickness, h + 0.1, depth]} />
-        <meshStandardMaterial map={tex} roughness={0.6} metalness={0.02} />
+
+      {/* Tulang buku di sisi kiri — potongan tengah dari gambar sampul penuh,
+         menyatu dengan sampul depan dan belakang. */}
+      <mesh position={[pageCenterX - pagesWidth / 2 - spineWidth / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[depth, h, spineWidth]} />
+        <meshStandardMaterial map={coverTexture} onBeforeCompile={uvShift(UV_SPINE)} roughness={0.6} metalness={0.02} />
       </mesh>
-      {/* Blok halaman tebal (~200 lembar) */}
-      <mesh position={[pageCenterX, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[pageThickness, h + 0.1, pageThickness]} />
-        <meshStandardMaterial color="#f7f3e8" roughness={0.95} />
+
+      {/* Tepi atas & bawah blok halaman. */}
+      <mesh position={[pageCenterX, h / 2 - 0.02, -0.01]}>
+        <boxGeometry args={[pagesWidth + 0.01, 0.03, depth - 0.006]} />
+        <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
       </mesh>
-      {/* Lapisan kertas tambahan di sisi kanan halaman (volume lembaran) */}
-      <mesh position={[pageCenterX + pageThickness / 2 + 0.015, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[0.06, h + 0.1, pageThickness]} />
-        <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
+      <mesh position={[pageCenterX, -h / 2 + 0.02, -0.01]}>
+        <boxGeometry args={[pagesWidth + 0.01, 0.03, depth - 0.006]} />
+        <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
       </mesh>
-      {/* Tepi atas halaman */}
-      <mesh position={[pageCenterX, h / 2 + 0.02, 0]}>
-        <boxGeometry args={[pageThickness, 0.06, pageThickness]} />
-        <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
+
+      {/* Tepi kanan halaman (fore-edge). */}
+      <mesh position={[pageCenterX + pagesWidth / 2 + 0.008, 0, -0.01]}>
+        <boxGeometry args={[0.016, h - 0.07, depth]} />
+        <meshStandardMaterial color={PAPER_EDGE} roughness={0.85} />
       </mesh>
-      {/* Tepi bawah halaman */}
-      <mesh position={[pageCenterX, -h / 2 - 0.02, 0]}>
-        <boxGeometry args={[pageThickness, 0.06, pageThickness]} />
-        <meshStandardMaterial color="#d9cfa8" roughness={0.9} />
-      </mesh>
-      {/* Tepi sisi kanan halaman (fore-edge) */}
-      <mesh position={[pageCenterX + pageThickness / 2 + 0.03, 0, 0]}>
-        <boxGeometry args={[0.06, h + 0.1, pageThickness]} />
-        <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
-      </mesh>
+      {/* Garis lembaran agar terlihat seperti tumpukan kertas. */}
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[pageCenterX + pagesWidth / 2 + 0.011, side * (h / 2 - 0.1), -0.01]}>
+          <boxGeometry args={[0.016, 0.02, depth - 0.01]} />
+          <meshStandardMaterial color={PAPER_GRAIN} roughness={0.9} />
+        </mesh>
+      ))}
     </group>
   );
 };
 
-const BookCanvas = ({ cover, panorama }) => (
+/* Canvas dipakai ulang untuk hero dan seluruh kartu koleksi, sehingga setiap
+   novel yang diterbitkan admin tampil dengan model buku 3D yang sama. */
+export const BookModel = ({ cover, coverType = 'front', split = { back: 0.42, front: 0.58 }, author = '', zoom = 5.1, interactive = true }) => (
+  <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
+    <PerspectiveCamera makeDefault position={[0, 0.1, zoom]} fov={40} />
+    <ambientLight intensity={1.1} />
+    <directionalLight position={[3, 4, 5]} intensity={1.1} />
+    <directionalLight position={[-4, -2, 2]} intensity={0.3} />
+    <Suspense fallback={null}>
+      <Book key={`${cover}|${coverType}`} cover={cover} coverType={coverType} split={split} author={author} />
+    </Suspense>
+    <OrbitControls enablePan={false} enableZoom={interactive} minDistance={3.2} maxDistance={8} />
+  </Canvas>
+);
+
+const showcaseModelOf = (novel) => ({
+  cover: mediaUrl(coverOf(novel)),
+  coverType: coverTypeOf(novel),
+  split: splitOf(novel),
+  author: novel?.metadata?.author?.trim() || '',
+});
+
+const BookCanvas = ({ novel }) => (
   <div className="canvas-section-3d">
-    <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
-      <PerspectiveCamera makeDefault position={[0, 0, 6.2]} fov={42} />
-      <ambientLight intensity={1.15} />
-      <directionalLight position={[3, 4, 5]} intensity={1.35} />
-      <directionalLight position={[-4, -2, 2]} intensity={0.35} />
-      <Suspense fallback={null}>
-        <Book key={cover} cover={cover} panorama={panorama} />
-      </Suspense>
-      <OrbitControls enablePan={false} enableZoom minDistance={4.2} maxDistance={9} />
-    </Canvas>
+    <BookModel {...showcaseModelOf(novel)} />
     <p className="canvas-hint-3d">⌁ Drag untuk memutar · Scroll untuk zoom · Sentuh untuk berinteraksi</p>
   </div>
 );
@@ -254,11 +384,22 @@ const BrandHeader = () => {
   );
 };
 
+/* Kartu koleksi: model buku 3D identik dengan hero untuk setiap novel terbit. */
+const NovelCard = ({ novel, onOpen }) => (
+  <button type="button" className="novel-card" onClick={() => onOpen(novel.content_id)}>
+    <span className="novel-card-stage" aria-hidden="true">
+      <BookModel {...showcaseModelOf(novel)} zoom={6.4} interactive={false} />
+    </span>
+    <span>{novel.title}</span>
+    {novel.metadata?.author?.trim() && <small>oleh {novel.metadata.author.trim()}</small>}
+  </button>
+);
 
 const Novel3DShowcase = () => {
   const [novels, setNovels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showSynopsis, setShowSynopsis] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -276,7 +417,22 @@ const Novel3DShowcase = () => {
     return () => { active = false; };
   }, []);
 
-  const selectedNovel = useMemo(() => novels[0], [novels]);
+  const selectedNovel = useMemo(
+    () => novels.find((novel) => novel.content_id === selectedId) || novels[0],
+    [novels, selectedId]
+  );
+  const others = useMemo(
+    () => novels.filter((novel) => novel.content_id !== selectedNovel?.content_id),
+    [novels, selectedNovel]
+  );
+
+  const openNovel = (contentId) => {
+    setSelectedId(contentId);
+    setShowSynopsis(false);
+    if (typeof document !== 'undefined') {
+      document.getElementById('novel-unggulan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const description = selectedNovel ? descriptionOf(selectedNovel) : '';
   const synopsis = selectedNovel?.body?.trim() || description;
@@ -300,7 +456,7 @@ const Novel3DShowcase = () => {
           <div className="showcase-container">
             {selectedNovel ? (
               <>
-                <BookCanvas cover={mediaUrl(coverOf(selectedNovel))} panorama={isPanorama(selectedNovel)} />
+                <BookCanvas key={selectedNovel.content_id} novel={selectedNovel} />
 
                 {introVideo && <VideoClip src={introVideo} autoplay={autoplayVideo} />}
                 {musicUrl && <BackgroundMusic src={musicUrl} autoplay={autoplayMusic} />}
@@ -330,36 +486,36 @@ const Novel3DShowcase = () => {
                     )}
                   </div>
 
-                {showSynopsis && (
-                  <div className="novel-synopsis-modal">
-                    <div className="novel-synopsis-content">
-                      <button
-                        type="button"
-                        className="novel-synopsis-close"
-                        onClick={() => setShowSynopsis(false)}
-                        aria-label="Tutup sinopsis"
-                      >
-                        ✕
-                      </button>
-                      <h2 className="novel-synopsis-title">Tentang Novel</h2>
-                      <p className="novel-synopsis-text">{synopsis}</p>
+                  {showSynopsis && (
+                    <div className="novel-synopsis-modal">
+                      <div className="novel-synopsis-content">
+                        <button
+                          type="button"
+                          className="novel-synopsis-close"
+                          onClick={() => setShowSynopsis(false)}
+                          aria-label="Tutup sinopsis"
+                        >
+                          ✕
+                        </button>
+                        <h2 className="novel-synopsis-title">Tentang Novel</h2>
+                        <p className="novel-synopsis-text">{synopsis}</p>
 
-                      {introVideo && (
-                        <div className="novel-media-section">
-                          <p className="novel-media-label">Video Cuplikan</p>
-                          <VideoClip src={introVideo} autoplay={true} />
-                        </div>
-                      )}
+                        {introVideo && (
+                          <div className="novel-media-section">
+                            <p className="novel-media-label">Video Cuplikan</p>
+                            <VideoClip src={introVideo} autoplay={true} />
+                          </div>
+                        )}
 
-                      {musicUrl && (
-                        <div className="novel-media-section">
-                          <p className="novel-media-label">Lagu Pengantar</p>
-                          <BackgroundMusic src={musicUrl} autoplay={true} />
-                        </div>
-                      )}
+                        {musicUrl && (
+                          <div className="novel-media-section">
+                            <p className="novel-media-label">Lagu Pengantar</p>
+                            <BackgroundMusic src={musicUrl} autoplay={true} />
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
                 </div>
               </>
             ) : (
@@ -371,6 +527,20 @@ const Novel3DShowcase = () => {
             )}
           </div>
         </section>
+
+        {others.length > 0 && (
+          <section id="koleksi" className="showcase-showcase-section" aria-labelledby="koleksi-title">
+            <div className="showcase-showcase-heading">
+              <p>Koleksi novel</p>
+              <h2 id="koleksi-title">Karya lainnya</h2>
+            </div>
+            <div className="novel-grid">
+              {others.map((novel) => (
+                <NovelCard key={novel.content_id} novel={novel} onOpen={openNovel} />
+              ))}
+            </div>
+          </section>
+        )}
 
         <ContactSection />
       </main>
