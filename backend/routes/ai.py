@@ -630,6 +630,20 @@ async def assist_writing(
 # ==============================================================================
 # Temporary MongoDB cleanup endpoint (remove after use)
 # ==============================================================================
+
+@router.get("/debug/env-check")
+async def debug_env_check():
+    """Temporary debug endpoint to verify env vars are readable."""
+    return {
+        "ADMIN_EMAIL_set": bool(os.getenv("ADMIN_EMAIL")),
+        "ADMIN_EMAIL_value": os.getenv("ADMIN_EMAIL", "")[:3] + "***" if os.getenv("ADMIN_EMAIL") else "",
+        "ADMIN_PASSWORD_HASH_set": bool(os.getenv("ADMIN_PASSWORD_HASH")),
+        "ADMIN_PASSWORD_HASH_prefix": os.getenv("ADMIN_PASSWORD_HASH", "")[:20] + "***" if os.getenv("ADMIN_PASSWORD_HASH") else "",
+        "DB_NAME_set": bool(os.getenv("DB_NAME")),
+        "MONGO_URL_set": bool(os.getenv("MONGO_URL")),
+    }
+
+
 class CleanupRequest(BaseModel):
     action: str  # "report" | "clear_login_attempts" | "clear_sessions" | "clear_expired_reset_tokens"
     confirm: bool = False
