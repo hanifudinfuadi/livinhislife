@@ -1,13 +1,22 @@
 {
-  "framework": "create-react-app",
-  "installCommand": "cd frontend && yarn install --frozen-lockfile",
-  "buildCommand": "cd frontend && CI=false yarn build",
-  "outputDirectory": "frontend/build",
-  "functions": {
-    "api/index.py": {
-      "maxDuration": 300
+  "version": 2,
+  "builds": [
+    {
+      "src": "api/index.py",
+      "use": "@vercel/python",
+      "config": {
+        "maxDuration": 300,
+        "excludeFiles": "{backend/uploads/**/*,backend/venv/**/*,**/__pycache__/**/*,**/*.pyc,**/*.mp3,**/*.mp4}"
+      }
+    },
+    {
+      "src": "package.json",
+      "use": "@vercel/static-build",
+      "config": {
+        "distDir": "frontend/build"
+      }
     }
-  },
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
@@ -25,6 +34,5 @@
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ],
-  "env": {}
+  ]
 }
