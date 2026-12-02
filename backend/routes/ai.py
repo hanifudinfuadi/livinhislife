@@ -11,6 +11,7 @@ import json
 import os
 import io
 import uuid
+from datetime import datetime, timezone
 from typing import Optional, List, Dict
 
 from routes.auth import get_current_user
@@ -624,3 +625,70 @@ async def assist_writing(
         "message": assistant_msg,
         "model": llm.provider_label(),
     }
+
+
+# ==============================================================================
+# Temporary MongoDB cleanup endpoint (remove after use)
+# ==============================================================================
+class CleanupRequest(BaseModel):
+    action: str  # "report" | "clear_login_attempts" | "clear_sessions" | "clear_expired_reset_tokens"
+    confirm: bool = False
+
+
+@router.post("/admin/cleanup-mongodb")
+async def cleanup_mongodb(
+    request: Request, payload: CleanupRequest, user=Depends(get_current_user)
+):
+    """Temporary endpoint to inspect and free MongoDB space on the 512MB free tier.
+
+    Safe targets:
+    - auth_login_attempts: rate-limit records, safe to clear
+    - user_sessions: active sessions (users will re-login), safe to clear
+    - password_reset_tokens: expired tokens, safe to clear
+    """
+    db = request.app.state.get_db()
+    results = {}
+
+    if payload.action == "report" or not payload.confirm:
+        stats = await db.command("dbStats")
+        collections = await db.list_collection_names()
+        report = {
+            "dataSizeMB": round(stats.get("dataSize", 0) / 1024 / 1024, 2),
+            "storageSizeMB": round(stats.get("storageSize", 0) / 1024 / 1024, 2),
+            "indexSizeMB": round(stats.get("indexSize", 0) / 1024 / 1024, 2),
+            "collections": {},
+        }
+        for c in collections:
+            cs = await db.command("collStats", c)
+            count = await db[c].count_documents({})
+            report["collections"][c] = {
+                "docs": count,
+                "sizeMB": round(cs.get("size", 0) / 1024 / 1024, 2),
+            }
+        # GridFS
+        for bucket in ("media", "fs"):
+            try:
+                fcount = await db[f"{bucket}.files"].count_documents({})
+                ccount = await db[f"{bucket}.chunks"].count_documents({})
+                report["collections"][f"{bucket}.files"] = {"docs": fcount, "sizeMB": 0}
+                report["collections"][f"{bucket}.chunks"] = {"docs": ccount, "sizeMB": 0}
+            except Exception:
+                pass
+        return {"action": "report", "confirm_required": True, "report": report}
+
+    if payload.action == "clear_login_attempts":
+        res = await db.auth_login_attempts.delete_many({})
+        results["auth_login_attempts_deleted"] = res.deleted_count
+    elif payload.action == "clear_sessions":
+        res = await db.user_sessions.delete_many({})
+        results["user_sessions_deleted"] = res.deleted_count
+    elif payload.action == "clear_expired_reset_tokens":
+        now = datetime.now(timezone.utc)
+        res = await db.password_reset_tokens.delete_many(
+            {"expires_at": {"$lt": now}}
+        )
+        results["password_reset_tokens_deleted"] = res.deleted_count
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action")
+
+    return {"action": payload.action, "confirm": payload.confirm, "results": results}
