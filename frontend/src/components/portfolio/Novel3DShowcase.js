@@ -190,9 +190,19 @@ const Book = ({ frontCover, backCover, panorama }) => {
         <boxGeometry args={[depth - 0.04, h, 0.16]} />
         <meshStandardMaterial color="#f5f5dc" roughness={0.95} />
       </mesh>
-      {/* Tepi bawah halaman (bayangan volume) */}
-      <mesh position={[w / 2, h / 2 - 0.02, -depth / 4]} rotation={[Math.PI / 2, 0, 0]}>
-        <boxGeometry args={[depth - 0.04, w, 0.03]} />
+      {/* Tepi atas halaman (tumpukan kertas ~200 lembar) */}
+      <mesh position={[w / 2 + 0.01, h / 2 - 0.02, 0]} rotation={[0, Math.PI / 2, Math.PI / 2]}>
+        <boxGeometry args={[depth - 0.04, 0.04, 0.16]} />
+        <meshStandardMaterial color="#e8e8d0" roughness={0.9} />
+      </mesh>
+      {/* Tepi bawah halaman (tumpukan kertas ~200 lembar) */}
+      <mesh position={[w / 2 + 0.01, -h / 2 + 0.02, 0]} rotation={[0, Math.PI / 2, Math.PI / 2]}>
+        <boxGeometry args={[depth - 0.04, 0.04, 0.16]} />
+        <meshStandardMaterial color="#e0d8b8" roughness={0.9} />
+      </mesh>
+      {/* Tepi sisi kanan halaman (volume kertas) */}
+      <mesh position={[w / 2 + depth / 2 - 0.03, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[0.04, h, 0.16]} />
         <meshStandardMaterial color="#e8e8d0" roughness={0.9} />
       </mesh>
     </group>
