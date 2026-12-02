@@ -408,6 +408,7 @@ const Novel3DShowcase = () => {
                     </div>
                   </div>
                 )}
+                </div>
               </>
             ) : (
               <div className="showcase-awaiting" aria-live="polite">
