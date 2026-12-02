@@ -121,7 +121,7 @@ const BackgroundMusic = ({ src, autoplay }) => {
   if (!src) return null;
 
   return (
-    <>
+    <div className="novel-music-wrapper">
       {started && (
         <audio
           ref={audioRef}
@@ -138,7 +138,7 @@ const BackgroundMusic = ({ src, autoplay }) => {
           <button type="button" onClick={handleStart}>Mulai musik</button>
         </div>
       )}
-    </>
+    </div>
   );
 };
 
@@ -378,8 +378,36 @@ const Novel3DShowcase = () => {
                     )}
                   </div>
 
-                  {showSynopsis && <div className="novel-synopsis"><p>{synopsis}</p></div>}
-                </div>
+                {showSynopsis && (
+                  <div className="novel-synopsis-modal">
+                    <div className="novel-synopsis-content">
+                      <button
+                        type="button"
+                        className="novel-synopsis-close"
+                        onClick={() => setShowSynopsis(false)}
+                        aria-label="Tutup sinopsis"
+                      >
+                        ✕
+                      </button>
+                      <h2 className="novel-synopsis-title">Tentang Novel</h2>
+                      <p className="novel-synopsis-text">{synopsis}</p>
+
+                      {introVideo && (
+                        <div className="novel-media-section">
+                          <p className="novel-media-label">Video Cuplikan</p>
+                          <VideoClip src={introVideo} autoplay={true} />
+                        </div>
+                      )}
+
+                      {musicUrl && (
+                        <div className="novel-media-section">
+                          <p className="novel-media-label">Lagu Pengantar</p>
+                          <BackgroundMusic src={musicUrl} autoplay={true} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </>
             ) : (
               <div className="showcase-awaiting" aria-live="polite">
