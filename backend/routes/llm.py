@@ -72,7 +72,7 @@ def _int_env(name: str, default: int) -> int:
 
 
 def _max_output_tokens() -> int:
-    return _int_env("AI_MAX_TOKENS", 8192)
+    return _int_env("AI_MAX_TOKENS", 65536)
 
 
 class LLMNotConfigured(Exception):

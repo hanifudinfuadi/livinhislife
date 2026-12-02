@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request, Depends
+from fastapi import APIRouter, HTTPException, Request, Depends, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -9,6 +9,7 @@ except ImportError:  # package is not published on PyPI; AI helper is optional
 
 import json
 import os
+import io
 import uuid
 from typing import Optional, List, Dict
 
@@ -107,6 +108,9 @@ class WritingAssistRequest(BaseModel):
     instruction: Optional[str] = ""
     history: Optional[List[Dict]] = []
     session_id: Optional[str] = None
+    file_name: Optional[str] = None
+    file_text: Optional[str] = None
+    file_size: Optional[int] = None
 
 
 class WritingSessionCreate(BaseModel):
@@ -121,6 +125,47 @@ class WritingSessionUpdate(BaseModel):
 
 
 BOT_MODE = "chat"
+
+
+def _extract_text(filename: str, data: bytes) -> str:
+    """Ekstrak teks dari berkas yang diunggah (txt, md, pdf, docx)."""
+    name = (filename or "").lower()
+
+    if name.endswith((".txt", ".md", ".rtf", ".csv", ".log")):
+        return data.decode("utf-8", errors="replace")
+
+    if name.endswith(".pdf"):
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="Pustaka pypdf tidak terpasang di server.",
+            )
+        reader = PdfReader(io.BytesIO(data))
+        parts = []
+        for page in reader.pages:
+            try:
+                parts.append(page.extract_text() or "")
+            except Exception:
+                parts.append("")
+        return "\n\n".join(parts).strip()
+
+    if name.endswith(".docx"):
+        try:
+            from docx import Document
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="Pustaka python-docx tidak terpasang di server.",
+            )
+        doc = Document(io.BytesIO(data))
+        parts = [p.text for p in doc.paragraphs if p.text]
+        return "\n\n".join(parts).strip()
+
+    # Jenis berkas lain: coba decode sebagai teks biasa
+    return data.decode("utf-8", errors="replace")
+
 
 # Setiap "bot" punya peran sendiri, supaya prompt yang diinput pengguna
 # benar-benar dieksekusi sesuai jenis bantuannya.
@@ -244,9 +289,15 @@ def _build_turn_prompt(payload: WritingAssistRequest) -> str:
     """
     text = (payload.text or "").strip()
     instruction = (payload.instruction or "").strip()
+    file_text = (payload.file_text or "").strip()
     request = instruction or MODE_INTENTS.get(payload.mode, MODE_INTENTS["chat"])
 
     parts = [f"PERMINTAAN SAYA:\n{request}"]
+    if file_text:
+        parts.append(
+            f"KONTEN BERKAS YANG DIUNGGAH ({payload.file_name or 'dokumen'}):\n"
+            f"\"\"\"\n{file_text}\n\"\"\""
+        )
     if text:
         parts.append(f"NASKAH YANG SEDANG SAYA KERJAKAN:\n\"\"\"\n{text}\n\"\"\"")
         parts.append(
@@ -459,6 +510,26 @@ async def delete_writing_session(request: Request, session_id: str, user=Depends
     owner = _password_subject(user)
     await _sessions(request).delete_one({"session_id": session_id, "owner": owner})
     return {"deleted": True}
+
+
+@router.post("/writing/upload")
+async def upload_writing_file(
+    request: Request, file: UploadFile = File(...), user=Depends(get_current_user)
+):
+    """Unggah berkas naskah (txt, md, pdf, docx) dan ekstrak isi teksnya.
+
+    Tidak ada batasan ukuran di tingkat aplikasi; batas aktual ditentukan oleh
+    platform hosting (mis. Vercel serverless membatasi body request).
+    """
+    data = await file.read()
+    text = _extract_text(file.filename or "berkas", data)
+    return {
+        "filename": file.filename,
+        "text": text,
+        "size": len(data),
+        "chars": len(text),
+        "words": len(text.split()) if text.strip() else 0,
+    }
 
 
 @router.post("/assist-writing")

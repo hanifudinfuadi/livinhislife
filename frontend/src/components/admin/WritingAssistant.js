@@ -227,6 +227,7 @@ const WritingAssistant = () => {
   const [showDiff, setShowDiff] = useState(false);
   const [sessions, setSessions] = useState([]);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [uploadedFile, setUploadedFile] = useState(null);
   const threadRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -370,6 +371,11 @@ const WritingAssistant = () => {
           instruction: prompt,
           history,
           session_id: sessionId || undefined,
+          ...(uploadedFile && {
+            file_name: uploadedFile.name,
+            file_text: uploadedFile.text,
+            file_size: uploadedFile.size,
+          }),
         }),
       });
       const data = await readText(res);
@@ -402,6 +408,54 @@ const WritingAssistant = () => {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleFileSelect = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const allowedTypes = [
+      'text/plain',
+      'text/markdown',
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/rtf',
+    ];
+    if (!allowedTypes.includes(file.type)) {
+      setStatus('Tipe berkas tidak didukung. Gunakan .txt, .md, .pdf, atau .docx.');
+      return;
+    }
+    setBusy(true);
+    setStatus('Membaca berkas…');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(`${API_URL}/api/ai/writing/upload`, {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Gagal membaca berkas.');
+      setDraft((prev) => (prev ? prev + '\n\n' + data.text : data.text));
+      setUploadedFile({
+        name: data.filename,
+        size: data.size,
+        text: data.text,
+        chars: data.chars,
+        words: data.words,
+      });
+      setStatus(`Berkas "${data.filename}" dibuka (${data.words} kata, ${data.chars} karakter).`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setBusy(false);
+      event.target.value = '';
+    }
+  };
+
+  const removeUploadedFile = () => {
+    setUploadedFile(null);
+    setStatus('Berkas dibuang dari naskah.');
   };
 
   /* Coba lagi pesan yang gagal tanpa harus mengetik ulang.
@@ -535,6 +589,28 @@ const WritingAssistant = () => {
               onBlur={() => persist(draft, title)}
               aria-label="Judul naskah"
             />
+            {uploadedFile && (
+              <div className="wa-uploaded-file">
+                <span className="wa-uploaded-label">📎 Berkas:</span>
+                <strong>{uploadedFile.name}</strong>
+                <span className="wa-uploaded-info">
+                  ({uploadedFile.words} kata · {uploadedFile.chars} karakter · {Math.round(uploadedFile.size / 1024)} KB)
+                </span>
+                <button type="button" className="wa-link" onClick={removeUploadedFile} aria-label="Hapus berkas">
+                  ×
+                </button>
+              </div>
+            )}
+            <label className="wa-file-upload" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+              <span style={{ fontSize: 12, color: '#666' }}>Muat berkas:</span>
+              <input
+                type="file"
+                accept=".txt,.md,.pdf,.docx,.rtf"
+                onChange={handleFileSelect}
+                disabled={busy}
+                style={{ fontSize: 11 }}
+              />
+            </label>
             <div className="wa-panel-tools">
               <button type="button" className="wa-link" onClick={() => setShowDiff((v) => !v)}>
                 {showDiff ? 'Sembunyikan beda' : 'Lihat beda'}
