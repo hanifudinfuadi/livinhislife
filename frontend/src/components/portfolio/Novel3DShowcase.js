@@ -85,16 +85,13 @@ const Novel3DShowcase = () => {
     return () => clearTimeout(timer);
   }, []);
 
-  // Teks resmi buku. Data dari admin (title/description) dipakai hanya bila
-  // sudah diisi, dan semua teks tetap memakai ejaan baku — gambar sampul di
-  // samping menulis "Mohammad Hanifuddin Fuadi", jadi penulis disamakan.
+  // Teks resmi buku. Deskripsi dibuat tetap agar placeholder dari data admin
+  // tidak tampil pada showcase.
   const data = {
     title: novel?.title?.trim() || 'Daftar Ibu yang Hebat',
     author: novel?.metadata?.author?.trim() || 'Mohammad Hanifuddin Fuadi',
     tagline: 'Doa, Jalan, dan Rumah untuk Jiwa yang Pulang',
     description:
-      novel?.description?.trim() ||
-      novel?.body?.trim() ||
       'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.',
     specs: [
       { label: 'Halaman', value: novel?.metadata?.pages || '150+' },
