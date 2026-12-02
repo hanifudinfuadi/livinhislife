@@ -143,23 +143,25 @@ const BackgroundMusic = ({ src, autoplay }) => {
 };
 
 /* Buku 3D realistis: sampul depan & belakang menutupi halaman penuh,
-   blok kertas ~200 lembar terlihat di atas, bawah, dan sisi kanan,
-   tulang buku di sisi kiri. Halaman sedikit melanggar sampul (fore-edge
-   overhang) seperti buku asli. */
+   punggung memakai tekstur cover yang sama, blok kertas ~200 lembar
+   terlihat di atas, bawah, dan sisi kanan. Halaman sedikit melanggar
+   sampul (fore-edge overhang) seperti buku asli. */
 const Book = ({ frontCover, backCover, panorama }) => {
   const frontTex = useTexture(frontCover);
   const backTex = useTexture(backCover);
+  const spineTex = useTexture(backCover);
   frontTex.flipY = true;
   backTex.flipY = true;
+  spineTex.flipY = true;
 
   const group = React.useRef();
 
   const w = 2.04 * (panorama ? 1.55 : 1);
   const h = 3.08 * (panorama ? 1.55 : 1);
-  const depth = 0.30; // tebal total buku ~200 halaman
-  const spineThickness = 0.06;
-  const pageThickness = depth - 0.08; // blok halaman sedikit lebih tipis dari total
-  const pageOverhang = 0.03; // halaman melanggar sampul di tepi kanan
+  const depth = 0.34; // tebal total buku ~200 halaman
+  const spineThickness = 0.08;
+  const pageThickness = depth - 0.10; // blok halaman lebih tipis dari total
+  const pageOverhang = 0.04; // halaman melanggar sampul di tepi kanan
   const frame = panorama ? { rotation: [0, -0.2, 0], scale: 1.12 } : { rotation: [0.04, -0.28, 0], scale: 1.35 };
 
   // Rotasi 360 derajat berturut-turut (pameran showcase)
@@ -186,29 +188,34 @@ const Book = ({ frontCover, backCover, panorama }) => {
         <boxGeometry args={[w, h, 0.04]} />
         <meshStandardMaterial map={backTex} roughness={0.6} metalness={0.02} />
       </mesh>
-      {/* Tulang buku di sisi kiri */}
+      {/* Tulang buku di sisi kiri — memakai tekstur cover agar tampak seperti cover bungkus punggung */}
       <mesh position={[-w / 2 + spineThickness / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
         <boxGeometry args={[spineThickness, h + 0.1, depth]} />
-        <meshStandardMaterial color="#141414" roughness={0.85} />
+        <meshStandardMaterial map={spineTex} roughness={0.6} metalness={0.02} />
       </mesh>
       {/* Blok halaman tebal (~200 lembar) */}
       <mesh position={[pageCenterX, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
         <boxGeometry args={[pageThickness, h + 0.1, pageThickness]} />
         <meshStandardMaterial color="#f7f3e8" roughness={0.95} />
       </mesh>
+      {/* Lapisan kertas tambahan di sisi kanan halaman (volume lembaran) */}
+      <mesh position={[pageCenterX + pageThickness / 2 + 0.015, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+        <boxGeometry args={[0.06, h + 0.1, pageThickness]} />
+        <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
+      </mesh>
       {/* Tepi atas halaman — plate horizontal di atas blok halaman */}
       <mesh position={[pageCenterX, h / 2 + 0.02, 0]}>
-        <boxGeometry args={[pageThickness, 0.05, pageThickness]} />
+        <boxGeometry args={[pageThickness, 0.06, pageThickness]} />
         <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
       </mesh>
       {/* Tepi bawah halaman — plate horizontal di bawah blok halaman */}
       <mesh position={[pageCenterX, -h / 2 - 0.02, 0]}>
-        <boxGeometry args={[pageThickness, 0.05, pageThickness]} />
+        <boxGeometry args={[pageThickness, 0.06, pageThickness]} />
         <meshStandardMaterial color="#d9cfa8" roughness={0.9} />
       </mesh>
-      {/* Tepi sisi kanan halaman (fore-edge) — plate vertikal di sisi kanan halaman */}
-      <mesh position={[pageCenterX + pageThickness / 2 + 0.025, 0, 0]}>
-        <boxGeometry args={[0.05, h + 0.1, pageThickness]} />
+      {/* Tepi sisi kanan halaman (fore-edge) — plate vertikal tebal di sisi kanan halaman */}
+      <mesh position={[pageCenterX + pageThickness / 2 + 0.03, 0, 0]}>
+        <boxGeometry args={[0.06, h + 0.1, pageThickness]} />
         <meshStandardMaterial color="#e6dfd0" roughness={0.9} />
       </mesh>
     </group>
