@@ -17,14 +17,14 @@ const FONTS = {
 };
 const titleFontOf = (novel) => FONTS[novel?.font] || "Georgia, 'Times New Roman', serif";
 
-const coverOf = (novel) => novel?.images?.[0] || FALLBACK_COVER;
+const coverOf = (novel) => novel?.metadata?.front_cover || novel?.images?.[0] || FALLBACK_COVER;
+const backCoverOf = (novel) => novel?.metadata?.back_cover || novel?.images?.[1] || novel?.metadata?.front_cover || novel?.images?.[0] || FALLBACK_COVER;
 const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${url}`);
 
 /* Sampul panorama (punggung · tulang buku · depan) tidak dipotong lewat
    texture.repeat — duplikasi tekstur itu bisa gagal dimuat di shader — tetapi
    lewat UV mesh: setiap sisi hanya mengambil jendela gambar yang relevan. */
 const PANORAMA_RATIO = 1.6;
-const COVER_DEPTH = 0.09;
 const SPLIT = { back: [0, 0.43], spine: [0.43, 0.05], front: [0.48, 0.52] };
 
 const isPanorama = (novel) => {
@@ -155,45 +155,54 @@ const BackgroundMusic = ({ src, autoplay }) => {
   );
 };
 
-/* Sampul tampil diam seperti buku yang dipamerkan; putaran halus hanya
-   memberi kesan hidup tanpa mengganggu pembacaan judul. */
-const Book = ({ cover, panorama }) => {
-  const texture = useTexture(cover);
+/* Buku 3D utuh: sampul depan, sampul belakang, tulang buku, dan tepi halaman
+   dipanggil sebagai mesh terpisah dengan tekstur masing-masing, sehingga
+   admin dapat mengunggah sampul depan dan belakang secara terpisah. */
+const Book = ({ frontCover, backCover, panorama }) => {
+  const frontTex = useTexture(frontCover);
+  const backTex = useTexture(backCover);
+  frontTex.flipY = true;
+  backTex.flipY = true;
+
   const group = React.useRef();
-  // Foto panorama sudah berperspektif: bingkai depan nyaris tegak lurus ke
-  // kamera supaya judul tetap terbaca, punggung menggantikan tebal buku.
+
   const w = 2.04 * (panorama ? 1.55 : 1);
   const h = 3.08 * (panorama ? 1.55 : 1);
+  const depth = 0.18;
   const frame = panorama ? { rotation: [0, -0.2, 0], scale: 1.12 } : { rotation: [0.04, -0.28, 0], scale: 1.35 };
-  const depth = COVER_DEPTH + 0.02;
 
+  // Rotasi 360 derajat berturut-turut (pameran showcase)
   useFrame(({ clock }) => {
-    if (group.current) group.current.rotation.y = frame.rotation[1] + Math.sin(clock.elapsedTime * 0.45) * 0.05;
+    if (group.current) {
+      const t = clock.elapsedTime;
+      const angle = (t % 10) / 10 * Math.PI * 2;
+      group.current.rotation.y = frame.rotation[1] + angle;
+    }
   });
 
   return (
     <group ref={group} rotation={frame.rotation} scale={frame.scale}>
-      {/* Front cover */}
+      {/* Sampul depan */}
       <mesh position={[0, 0, depth / 2]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={texture} onBeforeCompile={panorama ? addUvShift(UV_FRONT) : undefined} roughness={0.65} metalness={0.02} />
+        <meshStandardMaterial map={frontTex} onBeforeCompile={panorama ? addUvShift(UV_FRONT) : undefined} roughness={0.65} metalness={0.02} />
       </mesh>
-      {/* Back cover */}
+      {/* Sampul belakang */}
       <mesh position={[0, 0, -depth / 2]} rotation={[0, Math.PI, 0]}>
         <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={texture} onBeforeCompile={panorama ? addUvShift(UV_BACK) : undefined} roughness={0.65} metalness={0.02} />
+        <meshStandardMaterial map={backTex} onBeforeCompile={panorama ? addUvShift(UV_BACK) : undefined} roughness={0.65} metalness={0.02} />
       </mesh>
-      {/* Spine — memakai potongan tulang buku bila sampul berbentuk panorama */}
+      {/* Tulang buku */}
       <mesh position={[-w / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
         <boxGeometry args={[depth, h, 0.04]} />
         <meshStandardMaterial
-          map={panorama ? texture : undefined}
+          map={panorama ? backTex : undefined}
           onBeforeCompile={panorama ? addUvShift(UV_SPINE) : undefined}
           color={panorama ? '#ffffff' : '#1c1c1e'}
           roughness={0.75}
         />
       </mesh>
-      {/* Tepi halaman di sisi berlawanan punggung */}
+      {/* Tepi halaman di sisi berlawanan tulang */}
       {!panorama && (
         <mesh position={[w / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
           <boxGeometry args={[depth, h, 0.03]} />
@@ -204,7 +213,7 @@ const Book = ({ cover, panorama }) => {
   );
 };
 
-const BookCanvas = ({ cover, panorama }) => (
+const BookCanvas = ({ frontCover, backCover, panorama }) => (
   <div className="canvas-section-3d">
     <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
       <PerspectiveCamera makeDefault position={[0, 0, 6.2]} fov={42} />
@@ -212,7 +221,7 @@ const BookCanvas = ({ cover, panorama }) => (
       <directionalLight position={[3, 4, 5]} intensity={1.35} />
       <directionalLight position={[-4, -2, 2]} intensity={0.35} />
       <Suspense fallback={null}>
-        <Book key={cover} cover={cover} panorama={panorama} />
+        <Book key={`${frontCover}|${backCover}`} frontCover={frontCover} backCover={backCover} panorama={panorama} />
       </Suspense>
       <OrbitControls enablePan={false} enableZoom minDistance={4.2} maxDistance={9} />
     </Canvas>
@@ -337,7 +346,7 @@ const Novel3DShowcase = () => {
           <div className="showcase-container">
             {selectedNovel ? (
               <>
-                <BookCanvas cover={mediaUrl(coverOf(selectedNovel))} panorama={isPanorama(selectedNovel)} />
+                <BookCanvas frontCover={mediaUrl(coverOf(selectedNovel))} backCover={mediaUrl(backCoverOf(selectedNovel))} panorama={isPanorama(selectedNovel)} />
 
                 {introVideo && <VideoClip src={introVideo} autoplay={autoplayVideo} />}
                 {musicUrl && <BackgroundMusic src={musicUrl} autoplay={autoplayMusic} />}
