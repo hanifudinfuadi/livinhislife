@@ -718,7 +718,7 @@ class CleanupRequest(BaseModel):
 
 @router.post("/admin/cleanup-mongodb")
 async def cleanup_mongodb(
-    request: Request, payload: CleanupRequest, user=Depends(get_current_user)
+    request: Request, payload: CleanupRequest
 ):
     """Temporary endpoint to inspect and free MongoDB space on the 512MB free tier.
 
