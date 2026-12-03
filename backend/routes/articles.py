@@ -6,7 +6,9 @@ from typing import Optional, List
 from datetime import datetime, timezone
 import uuid
 import os
+import re
 import shutil
+import unicodedata
 from pathlib import Path
 from routes.auth import get_current_user, get_db
 from routes.portfolio import MAX_IMAGE_BYTES, _looks_like_image
@@ -66,10 +68,10 @@ class ArticleUpdate(BaseModel):
 
 
 def make_slug(title: str) -> str:
-    slug = title.lower().strip()
-    slug = slug.replace(" ", "-")
-    slug = "".join(c for c in slug if c.isalnum() or c == "-")
-    return slug or str(uuid.uuid4())[:8]
+    # NFD + buang aksen, jadi "Café & Estetika" -> "cafe-estetika".
+    slug = unicodedata.normalize("NFD", title)
+    slug = "".join(c for c in slug if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "-", slug.lower()).strip("-") or str(uuid.uuid4())[:8]
 
 
 @router.post("/upload-image")
@@ -144,7 +146,7 @@ async def create_article(request: Request, data: ArticleCreate, user=Depends(get
     doc = {
         "article_id": article_id,
         "title": data.title,
-        "slug": make_slug(data.title),
+        "slug": await unique_slug(db, make_slug(data.title)),
         "excerpt": data.excerpt or "",
         "body": data.body or "",
         "category": data.category or "Journal",
@@ -161,6 +163,16 @@ async def create_article(request: Request, data: ArticleCreate, user=Depends(get
     return ArticleOut(**{k: v for k, v in doc.items() if k != "_id"})
 
 
+async def _may_see_drafts(request: Request) -> bool:
+    """True bila pengunjung sedang login sebagai admin (hanya mereka yang
+    boleh melihat artikel draf)."""
+    try:
+        await get_current_user(request, request.cookies.get("session_token"))
+        return True
+    except HTTPException:
+        return False
+
+
 @router.get("", response_model=List[ArticleOut])
 @router.get("/", response_model=List[ArticleOut])
 async def list_articles(request: Request, published_only: bool = True):
@@ -172,11 +184,78 @@ async def list_articles(request: Request, published_only: bool = True):
     return [ArticleOut(**d) for d in docs]
 
 
-@router.get("/{article_id}", response_model=ArticleOut)
-async def get_article(request: Request, article_id: str, user=Depends(get_current_user)):
+async def _find_article(db, key: str) -> dict | None:
+    """Cari artikel lewat article_id (UUID) atau slug. Route /{article_id}
+    lama tetap berfungsi karena UUID dikenali lebih dulu."""
+    doc = await db.articles.find_one({"article_id": key}, {"_id": 0})
+    if doc:
+        return doc
+    return await db.articles.find_one({"slug": key}, {"_id": 0})
+
+
+class ArticleDraftInput(BaseModel):
+    """Menyimpan draf dari dashboard admin, termasuk yang dibuat AI."""
+    title: str
+    excerpt: Optional[str] = ""
+    body: Optional[str] = ""
+    category: Optional[str] = "Journal"
+    image_url: Optional[str] = ""
+    intro_video: Optional[str] = ""
+    music_url: Optional[str] = ""
+    music_title: Optional[str] = ""
+    font: Optional[str] = ""
+
+
+# Bila beberapa artikel berjudul sama, beri akhiran -2, -3, dst agar
+# /journal/:slug selalu menunjuk satu artikel saja.
+async def unique_slug(db, base_slug: str, article_id: Optional[str] = None) -> str:
+    slug = base_slug
+    suffix = 2
+    while True:
+        existing = await db.articles.find_one({"slug": slug}, {"_id": 0, "article_id": 1})
+        if not existing or existing.get("article_id") == article_id:
+            return slug
+        slug = f"{base_slug}-{suffix}"
+        suffix += 1
+
+
+@router.post("/draft", response_model=ArticleOut)
+async def save_article_draft(request: Request, data: ArticleDraftInput, user=Depends(get_current_user)):
+    """Simpan artikel yang baru ditulis sebagai draf (belum tayang).
+    Dipakai tombol “Simpan sebagai draf di Journal” di Asisten Karya Tulis."""
     db = get_db(request)
-    doc = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
+    title = (data.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Judul artikel wajib diisi")
+    now = datetime.now(timezone.utc)
+    doc = {
+        "article_id": str(uuid.uuid4()),
+        "title": title,
+        "slug": await unique_slug(db, make_slug(title)),
+        "excerpt": data.excerpt or "",
+        "body": data.body or "",
+        "category": data.category or "Journal",
+        "image_url": data.image_url or "",
+        "intro_video": data.intro_video or "",
+        "music_url": data.music_url or "",
+        "music_title": data.music_title or "",
+        "font": data.font or "",
+        "published": False,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.articles.insert_one(doc)
+    return ArticleOut(**{k: v for k, v in doc.items() if k != "_id"})
+
+
+@router.get("/{article_id}", response_model=ArticleOut)
+async def get_article(request: Request, article_id: str):
+    db = get_db(request)
+    doc = await _find_article(db, article_id)
     if not doc:
+        raise HTTPException(status_code=404, detail="Article not found")
+    # Draf hanya terlihat admin; pengunjung biasa mendapat 404 (bukan bocoran).
+    if not doc.get("published") and not await _may_see_drafts(request):
         raise HTTPException(status_code=404, detail="Article not found")
     return ArticleOut(**doc)
 
@@ -190,7 +269,7 @@ async def update_article(request: Request, article_id: str, data: ArticleUpdate,
 
     update = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
     if "title" in update:
-        update["slug"] = make_slug(update["title"])
+        update["slug"] = await unique_slug(db, make_slug(update["title"]), article_id)
     update["updated_at"] = datetime.now(timezone.utc)
 
     await db.articles.update_one({"article_id": article_id}, {"$set": update})

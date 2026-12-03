@@ -1,0 +1,19 @@
+{
+  "name": "@remotion/cdn",
+  "version": "2.9.0",
+  "description": "@remotion core package for video rendering and animation",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc src/*.ts",
+    "watch": "tsc src/*.ts --watch"
+  },
+  "dependencies": {
+    "@remotion/core": "^2.9.0",
+    "@remotion/cdn": "https://unpkg.com/@remotion/cdn/legacy/bundle.esm.mjs"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0"
+  }
+}

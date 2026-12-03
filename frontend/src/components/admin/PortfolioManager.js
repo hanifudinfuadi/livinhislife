@@ -7,12 +7,21 @@ import './PortfolioManager.css';
 
 const API = (typeof window !== 'undefined' ? window.location.origin : '');
 const API_BASE = API;
+
+/* Uploaded files are stored with a site-relative path (e.g. /api/media/…).
+   Media URLs are normalised to absolute here so they stay valid no matter which
+   host serves the frontend (local dev, Vercel proxy, custom domain). */
+const absoluteMedia = (url) => {
+  if (!url || /^https?:\/\//i.test(url) || url.startsWith('data:') || url.startsWith('blob:')) return url;
+  return `${API}${url.startsWith('/') ? '' : '/'}${url}`;
+};
+const normalizeMedia = (url) => (url ? absoluteMedia(url) : url);
 const categories = [
   { kind: 'documentation', label: 'Dokumentasi' },
   { kind: 'creative', label: 'Tulisan Kreatif' },
   { kind: 'novel', label: 'Novel Resmi' },
 ];
-const fresh = { title: '', category: '', description: '', body: '', images: [], metadata: { autoplay_video: false, autoplay_music: false }, published: false, music_url: '', music_title: '', intro_video: '', font: '' };
+const fresh = { title: '', category: '', description: '', body: '', images: [], metadata: { autoplay_video: false, autoplay_music: false, cover_type: 'split', cover_ratio: 0, spine_ratio: 0.05, front_cover: '', spine_cover: '', back_cover: '' }, published: false, music_url: '', music_title: '', intro_video: '', font: '' };
 
 const FONTS = [
   { value: '', label: 'Bawaan (Georgia)', family: 'Georgia, Times New Roman, serif' },
@@ -27,6 +36,189 @@ const LIMITS = {
   audio: { bytes: 30 * 1024 * 1024, label: 'audio' },
 };
 const limitOf = (kind) => LIMITS[kind] || LIMITS.video;
+
+/* Tiga sisi sampul buku 3D. Admin mengunggah tiap sisi sebagai berkas
+   tersendiri, jadi tidak ada lagi gambar panorama yang harus dipotong. */
+const COVER_SLOTS = [
+  { key: 'front_cover', label: 'Sampul depan', hint: 'Sisi depan buku 3D — biasanya rasio ±2:3 (potret).' },
+  { key: 'spine_cover', label: 'Punggung buku', hint: 'Sisi kiri/tulang buku — rasio memanjang sempit (±1:10).' },
+  { key: 'back_cover', label: 'Sampul belakang', hint: 'Sisi belakang buku — biasanya rasio ±2:3 (potret).' },
+];
+
+/* Pesan yang benar-benar terlihat: error jaringan (Failed to fetch) tidak punya
+   .message yang informatif, dan file yang bukan gambar perlu ditolak lebih awal. */
+const coverUploadError = (error) => {
+  const raw = String(error?.message || '').trim();
+  if (!raw || /failed to fetch|load failed|networkerror|network request failed/i.test(raw)) {
+    return 'Koneksi ke server terputus saat mengunggah. Periksa jaringan lalu coba lagi.';
+  }
+  return raw;
+};
+
+const fileLooksLikeImage = (file) =>
+  String(file.type || '').toLowerCase().startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(file.name || '');
+
+/* Tiga slot sampul (depan · punggung · belakang). Tiap slot mengunggah berkas
+   sendiri, menampilkan preview lokal sebelum diterapkan, lalu baru dikirim saat
+   admin menekan tombol unggah. Galeri mini menunjukkan hasil persis seperti yang
+   dipotong buku 3D di showcase. */
+const CoverFoldEditor = ({ form, setForm, resolveUrl }) => {
+  const [notice, setNotice] = useState('');
+
+  // Draf per slot: berkas yang dipilih beserta preview lokal (object URL).
+  const [drafts, setDrafts] = useState({});
+  const [busySlot, setBusySlot] = useState('');
+  const [progress, setProgress] = useState(0);
+  const [errors, setErrors] = useState({});
+
+  // Object URL milik draft perlu dilepas agar memori tidak menumpuk.
+  const draftsRef = useRef({});
+  draftsRef.current = drafts;
+  useEffect(
+    () => () => {
+      Object.values(draftsRef.current).forEach((draft) => URL.revokeObjectURL(draft.preview));
+    },
+    []
+  );
+
+  const storedUrl = (key) => form.metadata?.[key] || (key === 'front_cover' ? form.images[0] || '' : '');
+
+  const setSlotError = (key, message) =>
+    setErrors((current) => ({ ...current, [key]: message }));
+
+  const clearDraft = (key) =>
+    setDrafts((current) => {
+      const draft = current[key];
+      if (draft) URL.revokeObjectURL(draft.preview);
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+
+  const chooseFile = (key, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setNotice('');
+    if (!fileLooksLikeImage(file)) {
+      setSlotError(key, 'Berkas bukan gambar. Gunakan JPG, PNG, WEBP, atau GIF.');
+      return;
+    }
+    setSlotError(key, '');
+    clearDraft(key);
+    setDrafts((current) => ({
+      ...current,
+      [key]: { file, preview: URL.createObjectURL(file), name: file.name },
+    }));
+  };
+
+  const applyDraft = async (key) => {
+    const draft = drafts[key];
+    if (!draft) return;
+    setBusySlot(key);
+    setProgress(0);
+    setSlotError(key, '');
+    setNotice('');
+    try {
+      const uploaded = await uploadImageInParts(API, draft.file, setProgress);
+      const url = uploaded?.url || '';
+      if (!url) throw new Error('Server tidak mengembalikan alamat gambar. Coba unggah ulang.');
+      setForm((current) => ({
+        ...current,
+        // Showcase memakai images[0] sebagai sampul utama, jadi sampul depan
+        // selalu menempati posisi pertama agar daftar dan kartu novel konsisten.
+        images:
+          key === 'front_cover'
+            ? (current.images.length ? [url, ...current.images.slice(1)] : [url])
+            : current.images,
+        metadata: { ...current.metadata, [key]: url },
+      }));
+      clearDraft(key);
+      setNotice(
+        `${COVER_SLOTS.find((slot) => slot.key === key)?.label || 'Sampul'} berhasil diunggah. Klik "Simpan konten" agar buku 3D memakai gambar baru.`
+      );
+    } catch (uploadError) {
+      setSlotError(key, coverUploadError(uploadError));
+    } finally {
+      setBusySlot('');
+      setProgress(0);
+    }
+  };
+
+  const removeSlot = (key) => {
+    clearDraft(key);
+    setSlotError(key, '');
+    setNotice('');
+    setForm((current) => ({
+      ...current,
+      images:
+        key === 'front_cover'
+          ? (current.images.length ? ['', ...current.images.slice(1)] : [])
+          : current.images,
+      metadata: { ...current.metadata, [key]: '' },
+    }));
+  };
+
+  const renderSlot = ({ key, label, hint }) => {
+    const draft = drafts[key];
+    const saved = storedUrl(key);
+    const src = draft?.preview || (saved ? resolveUrl(saved) : '');
+    const busy = busySlot === key;
+    const anyBusy = Boolean(busySlot);
+    return (
+      <figure className={`cover-slot cover-slot-${key}`} key={key} data-slot={key}>
+        <div className={`cover-slot-frame${src ? '' : ' is-empty'}`}>
+          {src ? (
+            <img src={src} alt={`Preview ${label}`} />
+          ) : (
+            <span className="cover-slot-placeholder">Belum ada gambar</span>
+          )}
+          {draft && <span className="cover-slot-badge">Pratinjau — belum diterapkan</span>}
+        </div>
+        <figcaption>
+          <strong>{label}</strong>
+          <small>{hint}</small>
+        </figcaption>
+        <div className="cover-slot-actions">
+          <label className={`cover-slot-pick${anyBusy ? ' is-disabled' : ''}`}>
+            {draft ? 'Pilih gambar lain' : saved ? 'Ganti gambar' : 'Pilih gambar'}
+            <input type="file" accept="image/*" disabled={anyBusy} onChange={(event) => chooseFile(key, event)} hidden />
+          </label>
+          {draft && (
+            <>
+              <button type="button" className="cover-slot-apply" disabled={anyBusy} onClick={() => applyDraft(key)}>
+                {busy ? `Mengunggah… ${progress}%` : 'Gunakan gambar ini'}
+              </button>
+              <button type="button" className="cover-slot-cancel" disabled={anyBusy} onClick={() => clearDraft(key)}>
+                Batal
+              </button>
+            </>
+          )}
+          {!draft && saved && (
+            <button type="button" className="cover-slot-cancel" disabled={anyBusy} onClick={() => removeSlot(key)}>
+              Hapus
+            </button>
+          )}
+        </div>
+        {errors[key] && <p role="alert" className="cover-slot-error">{errors[key]}</p>}
+      </figure>
+    );
+  };
+
+  return (
+    <section className="cover-fold-editor">
+      <p className="cover-editor-heading">Sampul buku 3D — unggah tiga sisi terpisah</p>
+      <p className="cover-editor-tip">
+        Pilih gambar untuk tiap sisi, periksa pratinjaunya, lalu klik “Gunakan gambar ini”. Buku 3D di showcase memakai
+        gambar yang sudah disimpan. Side yang dikosongkan memakai warna kertas atau sampul depan.
+      </p>
+
+      <div className="cover-slots">{COVER_SLOTS.map(renderSlot)}</div>
+
+      {notice && <p role="status" className="cover-editor-notice">{notice}</p>}
+    </section>
+  );
+};
 
 const PortfolioManager = ({ channel }) => {
   // Tiap channel punya "kind" tetap agar tab tidak melenceng dari route-nya.
@@ -175,7 +367,7 @@ const PortfolioManager = ({ channel }) => {
     setNotice('');
     try {
       const uploaded = await uploadInParts(file, 'video', setUploadProgress);
-      setForm((current) => ({ ...current, intro_video: uploaded.url || '' }));
+      setForm((current) => ({ ...current, intro_video: normalizeMedia(uploaded.url) }));
       setNotice('Video cuplikan berhasil diunggah.');
     } catch (error) {
       setNotice(error.message);
@@ -201,7 +393,7 @@ const PortfolioManager = ({ channel }) => {
       const uploaded = await uploadInParts(file, 'audio', setUploadProgress);
       setForm((current) => ({
         ...current,
-        music_url: uploaded.url || '',
+        music_url: normalizeMedia(uploaded.url),
         music_title:
           current.music_title || String(uploaded.name || '').replace(/\.[^.]+$/, '') || '',
       }));
@@ -212,6 +404,25 @@ const PortfolioManager = ({ channel }) => {
       setAudioBusy(false);
       setUploadProgress(null);
     }
+  };
+
+  /* Sampul depan yang diunggah lewat galeri foto menjadi sampul utama showcase.
+     Tiga sisi sampul buku 3D (metadata.front_cover/back_cover/spine_cover) tidak
+     disentuh di sini, jadi gambar sampul depan saja tidak menimpa punggung/belakang. */
+  const detectCoverMeta = (url) => {
+    if (!url) return;
+    const image = new Image();
+    image.onload = () => {
+      const ratio = image.naturalWidth / image.naturalHeight;
+      setForm((current) => ({
+        ...current,
+        metadata: {
+          ...current.metadata,
+          cover_ratio: Number(ratio.toFixed(4)),
+        },
+      }));
+    };
+    image.src = resolveUrl(url);
   };
 
   const startNextCrop = (remaining) => {
@@ -241,6 +452,7 @@ const PortfolioManager = ({ channel }) => {
   const acceptUpload = (url, target) => {
     if (target.index === null || target.index === undefined) {
       setForm((current) => ({ ...current, images: [...current.images, url] }));
+      detectCoverMeta(url);
     } else {
       setForm((current) => ({
         ...current,
@@ -325,7 +537,7 @@ const PortfolioManager = ({ channel }) => {
   const edit = (item) => {
     setEditing(item.content_id);
     setEditingTitle(item.title || '');
-    setForm({ title: item.title, category: item.category, description: item.description || '', body: item.body || '', images: item.images || [], metadata: { autoplay_video: item.metadata?.autoplay_video ?? false, autoplay_music: item.metadata?.autoplay_music ?? false, author: item.metadata?.author || '', tagline: item.metadata?.tagline || '', badge: item.metadata?.badge || '', price: item.metadata?.price || '', pages: item.metadata?.pages || '', isbn: item.metadata?.isbn || '', publisher: item.metadata?.publisher || '', order_url: item.metadata?.order_url || '' }, published: item.published, music_url: item.music_url || '', music_title: item.music_title || '', intro_video: item.intro_video || '', font: item.font || '' });
+    setForm({ title: item.title, category: item.category, description: item.description || '', body: item.body || '', images: item.images || [], metadata: { autoplay_video: item.metadata?.autoplay_video ?? false, autoplay_music: item.metadata?.autoplay_music ?? false, cover_type: item.metadata?.cover_type || 'split', cover_ratio: Number(item.metadata?.cover_ratio || 0), spine_ratio: Number(item.metadata?.spine_ratio || 0.05), front_cover: item.metadata?.front_cover || '', spine_cover: item.metadata?.spine_cover || '', back_cover: item.metadata?.back_cover || '', author: item.metadata?.author || '', tagline: item.metadata?.tagline || '', badge: item.metadata?.badge || '', price: item.metadata?.price || '', pages: item.metadata?.pages || '', isbn: item.metadata?.isbn || '', publisher: item.metadata?.publisher || '', order_url: item.metadata?.order_url || '' }, published: item.published, music_url: item.music_url || '', music_title: item.music_title || '', intro_video: item.intro_video || '', font: item.font || '' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -416,6 +628,8 @@ const PortfolioManager = ({ channel }) => {
         </>
       )}
 
+      {kind === 'novel' && <CoverFoldEditor form={form} setForm={setForm} resolveUrl={resolveUrl} />}
+
       {kind === 'novel' && <div className="portfolio-extra-fields"><label>Nama penulis<input value={form.metadata.author || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, author: e.target.value } })} /></label><label>Tagline<input value={form.metadata.tagline || ''} placeholder="Doa, Jalan, dan Rumah untuk Jiwa yang Pulang" onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, tagline: e.target.value } })} /></label><label>Label status<input value={form.metadata.badge || ''} placeholder="Novel perdana - pre-order" onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, badge: e.target.value } })} /></label><label>Harga<input value={form.metadata.price || ''} placeholder="Rp 135.000" onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, price: e.target.value } })} /></label><label>Jumlah halaman<input value={form.metadata.pages || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, pages: e.target.value } })} /></label><label>ISBN<input value={form.metadata.isbn || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, isbn: e.target.value } })} /></label><label>Penerbit<input value={form.metadata.publisher || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, publisher: e.target.value } })} /></label><label>Tautan pemesanan<input value={form.metadata.order_url || ''} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, order_url: e.target.value } })} /></label></div>}
       <label>Lagu pengantar (opsional)
         <input value={form.music_url || ''} placeholder="Kosongkan untuk memakai lagu bawaan, atau isi URL audio" onChange={(e) => setForm({ ...form, music_url: e.target.value })} />
@@ -442,6 +656,9 @@ const PortfolioManager = ({ channel }) => {
         {form.intro_video && <button type="button" className="portfolio-photo-remove" onClick={() => setForm({ ...form, intro_video: '' })}>Hapus video</button>}
         <span className="portfolio-upload-note">MP4/WebM, maksimal 100 MB — diunggah bertahap agar lolos batas server.</span>
       </div>
+      {form.intro_video && (
+        <video className="portfolio-media-preview" src={resolveUrl(form.intro_video)} controls playsInline preload="metadata" />
+      )}
       <label className="portfolio-publish"><input type="checkbox" checked={form.metadata.autoplay_video} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, autoplay_video: e.target.checked } })} /> Putar video cuplikan otomatis saat dibuka (autoplay & loop)</label>
       <label className="portfolio-publish"><input type="checkbox" checked={form.metadata.autoplay_music} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, autoplay_music: e.target.checked } })} /> Putar lagu pengantar otomatis saat dibuka (autoplay & loop)</label>
 

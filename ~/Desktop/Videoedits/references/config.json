@@ -1,0 +1,37 @@
+{
+  "remotion_settings": {
+    "video_width": 1920,
+    "video_height": 1080,
+    "fps": 30,
+    "theme": "modern",
+    "quality": "high"
+  },
+  "style_guide": {
+    "colors": {
+      "primary_light": "#f6f3f1",
+      "primary_dark": "#101012",
+      "text_ink_light": "#0b0b0c",
+      "text_ink_dark": "#f2f0ec",
+      "accent_warm": "#f6f3f1",
+      "accent_muted": "#8b8a90"
+    },
+    "typography": {
+      "display": "Bricolage Grotesque",
+      "body": "Inter Tight",
+      "hero_size_range": [70, 84],
+      "section_size_range": [52, 64]
+    },
+    "transitions": {
+      "crossfade_duration_ms": 300,
+      "easing_curve": "ease-in-out",
+      "zoom_factor": 1.2
+    }
+  },
+  "folders": {
+    "raw_footage": "~/Desktop/Videoedits/raw_footage",
+    "references": "~/Desktop/Videoedits/references",
+    "export_preview": "~/Desktop/Videoedits/export/preview",
+    "export_hd": "~/Desktop/Videoedits/export/final_1080p",
+    "export_4k": "~/Desktop/Videoedits/export/final_2160p"
+  }
+}

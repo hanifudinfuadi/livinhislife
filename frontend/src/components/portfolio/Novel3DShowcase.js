@@ -1,10 +1,13 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Canvas, useFrame, useLoader } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import ContactSection from './ContactSection';
 import PortfolioFooter from './PortfolioFooter';
 import './Novel3DShowcase.css';
+
+const novelPath = (contentId) => `/novel/${encodeURIComponent(contentId)}`;
 
 const API_URL = typeof window !== 'undefined' ? window.location.origin : '';
 const FALLBACK_COVER = `${process.env.PUBLIC_URL}/images/novel/sampul-utuh.webp`;
@@ -18,42 +21,68 @@ const FONTS = {
 };
 const titleFontOf = (novel) => FONTS[novel?.font] || "Georgia, 'Times New Roman', serif";
 
-const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${url}`);
+const mediaUrl = (url) => {
+  if (!url) return url;
+  if (/^https?:\/\//i.test(url) || url.startsWith('data:') || url.startsWith('blob:')) return url;
+  // Berkas publik (public/audio, public/images, public/video) dimuat dari situs
+  // sendiri; berkas unggahan admin (/api/media, /uploads) juga dari asal situs
+  // yang sama — termasuk saat frontend dan backend berjalan terpisah di dev.
+  return url.startsWith('/') ? url : `${API_URL}/${url}`;
+};
 
-/* Sampul yang dipakai buku 3D. Admin bisa mengunggah satu gambar panorama
-   (belakang · tulang · depan) atau sampul depan terpisah; sampul panorama
-   selalu diutamakan karena paling setia pada desain cover aslinya. */
+/* Sampul yang dipakai buku 3D. Admin mengunggah tiga sisi terpisah
+   (metadata.front_cover · spine_cover · back_cover). Novel lama yang masih
+   memakai satu gambar panorama tetap didukung lewat metadata.full_cover. */
 const coverOf = (novel) => (
-  novel?.images?.[0]
+  novel?.metadata?.front_cover
+  || novel?.images?.[0]
   || novel?.metadata?.full_cover
-  || novel?.metadata?.front_cover
   || FALLBACK_COVER
 );
 
 const PANORAMA_RATIO = 1.1;
 
-/* Jenis sampul ditandai admin lewat metadata.cover_type ("panorama" untuk satu
-   gambar utuh, "front" untuk sampul depan saja). Bila belum ditandai, rasio
-   gambar dipakai sebagai tebakan: panorama jauh lebih lebar daripada buku. */
-const coverTypeOf = (novel) => {
-  const type = novel?.metadata?.cover_type;
-  if (type === 'panorama' || type === 'front') return type;
+/* true bila novel lama hanya punya satu gambar panorama yang harus dipotong
+   menjadi belakang · punggung · depan. Novel dengan tiga gambar terpisah
+   memakai tiap gambar apa adanya sebagai tekstur sisi buku. */
+const usesPanoramaFallback = (novel) => {
+  if (novel?.metadata?.spine_cover || novel?.metadata?.back_cover) return false;
+  if (novel?.metadata?.cover_type === 'panorama') return true;
+  if (novel?.metadata?.cover_type === 'split') return false;
   const ratio = Number(novel?.metadata?.cover_ratio || 0);
-  if (ratio) return ratio >= PANORAMA_RATIO ? 'panorama' : 'front';
+  if (ratio) return ratio >= PANORAMA_RATIO;
   const cover = novel?.metadata?.front_cover || novel?.images?.[0] || '';
-  return cover === FALLBACK_COVER ? 'panorama' : 'front';
+  return cover === FALLBACK_COVER;
 };
 
-const isPanorama = (novel) => coverTypeOf(novel) === 'panorama';
-void isPanorama;
+/* Sisi tanpa gambar sendiri memakai sampul depan (punggung) atau warna kertas
+   (belakang), jadi buku tetap utuh walau baru satu gambar yang diunggah. */
+const sidesOf = (novel) => {
+  const front = coverOf(novel);
+  return {
+    front,
+    spine: novel?.metadata?.spine_cover || front,
+    back: novel?.metadata?.back_cover || '',
+  };
+};
 
-/* Bagi gambar sampul penuh menjadi belakang · punggung · depan secara simetris.
-   Lebar punggung default 5% (sesuai "sampul utuh"); admin dapat menyesuaikan
-   lewat metadata.spine_ratio agar potongan model setia pada sampul unggahan. */
+/* Bagi gambar sampul penuh lama menjadi belakang · punggung · depan sesuai
+   pengaturan admin (lebar punggung + geser potongan). Dipakai hanya untuk
+   novel lama yang belum memakai tiga gambar terpisah. */
+const clampSpine = (value) => Math.min(0.10, Math.max(0.02, Number(value) || 0.05));
+const clampOffset = (value) => Math.min(0.1, Math.max(-0.1, Number(value) || 0));
+
 const splitOf = (novel) => {
-  const spine = Math.min(0.10, Math.max(0.02, Number(novel?.metadata?.spine_ratio) || 0.05));
+  const spine = clampSpine(novel?.metadata?.spine_ratio);
+  const offset = clampOffset(novel?.metadata?.cover_offset);
   const panel = (1 - spine) / 2;
-  return { back: panel, front: panel, spine };
+  return {
+    spine,
+    // Geser seluruh potongan sesuai pengaturan admin, tanpa melewati tepi gambar.
+    back: [Math.max(0, 0 + offset), Math.max(0.01, panel + offset)],
+    spineU: [panel + offset, panel + spine + offset],
+    front: [Math.min(1, panel + spine + offset), Math.min(1, 1 + offset)],
+  };
 };
 
 const descriptionOf = (novel) => {
@@ -61,105 +90,149 @@ const descriptionOf = (novel) => {
   return description && description.toLowerCase() !== 'jansdja' ? description : DEFAULT_DESCRIPTION;
 };
 
-/* Video cuplikan: putar otomatis + loop bila admin centang “autoplay video”.
-   Browser biasanya memblokir autoplay tanpa interaksi pengguna, jadi kita
-   menampilkan tombol “Mulai” sebagai fallback saat autoplay diblokir. */
-const VideoClip = ({ src, autoplay }) => {
+/* Video cuplikan: putar otomatis lewat IntersectionObserver (bukan prop
+   autoplay) agar video yang dirender ulang tanpa remount tetap mulai. `active`
+   dipakai bila video ada di dalam dialog (Tentang novel): video baru dimuat dan
+   diputar saat dialog dibuka, dan berhenti saat ditutup. */
+const VideoClip = ({ src, autoplay, active = true }) => {
   const videoRef = useRef(null);
   const [blocked, setBlocked] = useState(false);
-  const [started, setStarted] = useState(false);
 
-  const tryPlay = async () => {
-    if (!videoRef.current) return;
-    try {
-      await videoRef.current.play();
-      setStarted(true);
-      setBlocked(false);
-    } catch {
-      setBlocked(true);
-      setStarted(true);
-    }
+  // Coba putar sekali saat elemen video siap (event `canplay`). Memanggil play()
+  // hanya dari useEffect bisa terjadi sebelum metadata termuat, sehingga browser
+  // membatalkannya dan video tetap diam.
+  const kick = (video) => {
+    if (!video || !video.paused) return;
+    const attempt = video.play();
+    if (attempt && typeof attempt.catch === 'function') attempt.catch(() => setBlocked(true));
   };
 
   useEffect(() => {
-    if (!autoplay || !src) return;
-    tryPlay();
-  }, [autoplay, src]);
+    if (!autoplay || !src || !active) return undefined;
+    const video = videoRef.current;
+    if (!video) return undefined;
 
-  const handleStart = () => tryPlay();
+    const play = () => kick(video);
+    const onCanPlay = () => play();
+    video.addEventListener('canplay', onCanPlay);
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry) return;
+        if (entry.isIntersecting) play();
+        else if (!video.paused) video.pause();
+      },
+      { threshold: 0.25 }
+    );
+    observer.observe(video);
+
+    fromUserGesture(play, () => video.paused);
+
+    return () => {
+      video.removeEventListener('canplay', onCanPlay);
+      observer.disconnect();
+      if (!video.paused) video.pause();
+    };
+  }, [autoplay, src, active]);
 
   if (!src) return null;
 
   return (
     <>
-      {started && (
-        <video
-          ref={videoRef}
-          className="novel-video"
-          autoPlay={autoplay && !blocked}
-          loop={autoplay && !blocked}
-          muted
-          playsInline
-          onError={() => setBlocked(true)}
-        >
-          <source src={mediaUrl(src)} type="video/mp4" />
-          Browser Anda tidak mendukung pemutaran video.
-        </video>
-      )}
-      {blocked && started && (
+      <video
+        ref={videoRef}
+        className="novel-video"
+        autoPlay={autoplay}
+        loop={autoplay}
+        muted
+        playsInline
+        preload="metadata"
+        onError={() => setBlocked(true)}
+      >
+        <source src={mediaUrl(src)} type="video/mp4" />
+        Browser Anda tidak mendukung pemutaran video.
+      </video>
+      {blocked && (
         <div className="novel-video-overlay">
           <p>Putar video untuk melanjutkan</p>
-          <button type="button" onClick={handleStart}>Mulai video</button>
+          <button type="button" onClick={() => videoRef.current?.play().then(() => setBlocked(false)).catch(() => {})}>
+            Mulai video
+          </button>
         </div>
       )}
     </>
   );
 };
 
-/* Lagu pengantar: putar otomatis + loop bila admin centang “autoplay musik”. */
-const BackgroundMusic = ({ src, autoplay }) => {
+/* Pemutaran audio butuh interaksi pengguna. Setiap gesture (klik/tap/tombol)
+   dicoba sekali hingga berhasil, bukan hanya saat audio pertama dibuat. */
+const fromUserGesture = (play, shouldPlay) => {
+  const events = ['pointerdown', 'keydown', 'touchstart'];
+  const handler = () => {
+    if (shouldPlay()) play();
+  };
+  events.forEach((name) => window.addEventListener(name, handler, { passive: true }));
+  return () => events.forEach((name) => window.removeEventListener(name, handler));
+};
+
+/* Lagu pengantar dua keadaan:
+   - tanpa `active` (autoplay di hero) — terus berputar sampai halaman ditinggalkan;
+   - dengan `active` (di dialog Tentang novel) — elemen audio baru dibuat setiap
+     kali `active` menjadi true sehingga pemutaran dimulai tepat saat dialog
+     dibuka, lalu berhenti saat ditutup. */
+const BackgroundMusic = ({ src, autoplay = true, active = true }) => {
   const audioRef = useRef(null);
   const [blocked, setBlocked] = useState(false);
-  const [started, setStarted] = useState(false);
-
-  const tryPlay = async () => {
-    if (!audioRef.current) return;
-    try {
-      await audioRef.current.play();
-      setStarted(true);
-      setBlocked(false);
-    } catch {
-      setBlocked(true);
-      setStarted(true);
-    }
-  };
 
   useEffect(() => {
-    if (!autoplay || !src) return;
-    tryPlay();
-  }, [autoplay, src]);
+    if (!autoplay || !src || !active) return undefined;
+    const audio = audioRef.current;
+    if (!audio) return undefined;
 
-  const handleStart = () => tryPlay();
+    let cancelled = false;
+    let cleanupGesture = () => {};
+
+    const play = () => {
+      if (cancelled) return;
+      const attempt = audio.play();
+      if (!attempt || typeof attempt.catch !== 'function') {
+        setBlocked(false);
+        return;
+      }
+      attempt
+        .then(() => {
+          if (!cancelled) setBlocked(false);
+          cleanupGesture();
+        })
+        .catch(() => {
+          if (!cancelled) setBlocked(true);
+        });
+    };
+
+    play();
+    cleanupGesture = fromUserGesture(play, () => audio.paused);
+
+    return () => {
+      cancelled = true;
+      cleanupGesture();
+      audio.pause();
+    };
+  }, [autoplay, src, active]);
 
   if (!src) return null;
 
   return (
     <div className="novel-music-wrapper">
-      {started && (
-        <audio
-          ref={audioRef}
-          autoPlay={autoplay && !blocked}
-          loop={autoplay && !blocked}
-        >
-          <source src={mediaUrl(src)} type="audio/mpeg" />
-          Browser Anda tidak mendukung pemutaran audio.
-        </audio>
-      )}
-      {blocked && started && (
-        <div className="novel-music-overlay">
-          <p>Putar musik untuk melanjutkan</p>
-          <button type="button" onClick={handleStart}>Mulai musik</button>
-        </div>
+      <span className="novel-music-icon" aria-hidden="true">♪</span>
+      <div className="novel-music-text">
+        <p>Lagu pengantar</p>
+        <small>{blocked ? 'Tekan halaman atau tombol untuk memutar' : 'Sedang diputar'}</small>
+      </div>
+      <audio ref={audioRef} src={mediaUrl(src)} loop preload="auto" />
+      {blocked && (
+        <button type="button" onClick={() => audioRef.current?.play().then(() => setBlocked(false)).catch(() => {})}>
+          Mulai musik
+        </button>
       )}
     </div>
   );
@@ -169,18 +242,18 @@ const BackgroundMusic = ({ src, autoplay }) => {
    Buku 3D
    ========================================================================== */
 
-/* Potong satu gambar sampul penuh menjadi tiga sisi dengan menyalin tekstur
-   lalu mengatur offset & repeat-nya — tanpa menyentuh shader, sehingga potongan
-   depan · punggung · belakang selalu setia pada gambar yang diunggah admin. */
+/* Ambil potongan horizontal [x, x+w] dari satu gambar sampul penuh.
+   Setiap sisi mendapat objek Texture sendiri (bukan clone yang berbagi state),
+   sehingga offset/repeat tiga sisi tidak saling menimpa saat matrix diperbarui. */
 const sliceTexture = (texture, [x, wdt]) => {
   if (!texture) return texture;
-  const sliced = texture.clone();
-  // repeat + offset hanya bekerja dengan RepeatWrapping; ClampToEdge membuat
-  // piksel terakhir terulur ke seluruh permukaan (tampak seperti smear).
-  sliced.wrapS = THREE.RepeatWrapping;
+  const sliced = new THREE.Texture(texture.image);
+  sliced.wrapS = THREE.ClampToEdgeWrapping;
   sliced.wrapT = THREE.ClampToEdgeWrapping;
+  sliced.flipY = texture.flipY;
   sliced.offset.set(x, 0);
   sliced.repeat.set(wdt, 1);
+  sliced.center.set(0, 0);
   sliced.matrixAutoUpdate = true;
   sliced.colorSpace = THREE.SRGBColorSpace;
   sliced.anisotropy = 8;
@@ -201,65 +274,130 @@ function useImageTexture(url) {
   return texture;
 }
 
+/* Siapkan tekstur untuk gambar yang baru dimuat dari sisi belakang. Sama dengan
+   useImageTexture, tetapi tidak memakai hook karena hasilnya objek THREE baru. */
+const prepTexture = (texture) => {
+  if (!texture) return texture;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return texture;
+};
+
 const PAPER_SIDE = '#f4efe2';
 const PAPER_EDGE = '#e7dfcd';
 const PAPER_GRAIN = '#d8cdae';
 
-const Book = ({ cover, coverType, split, author }) => {
-  const coverTexture = useImageTexture(cover);
+const Book = ({ cover, spine, back, panorama, split, author, interactive }) => {
+  // Punggung & belakang punya gambar sendiri; bila kosong, punggung memakai
+  // sampul depan dan belakang memakai warna kertas bawaan material.
+  const frontUrl = cover;
+  const spineUrl = spine || cover;
+  const backUrl = back || '';
+  // Hook harus dipanggil tanpa kondisi, jadi sisi belakang selalu memuat gambar
+  // (memakai sampul depan bila kosong) dan pemakaiannya diputuskan saat material.
+  const coverTexture = useImageTexture(frontUrl);
+  const spineTextureSrc = useImageTexture(spineUrl);
+  const backTextureSrc = useImageTexture(backUrl || frontUrl);
   const group = useRef();
   const drag = useRef({ active: false, id: null, x: 0, y: 0, angle: 0, tilt: 0 });
-  const autoRotate = useRef(true);
-  const angle = useRef(-0.36);
-  const targetAngle = useRef(-0.36);
+  // Putaran display seperti barang di etalase: berputar penuh 360° terus-menerus
+  // dengan kecepatan standar, berhenti sementara saat pengunjung men-drag, lalu
+  // melanjutkan dari sudut terakhir tanpa melompat.
+  const angle = useRef(-0.45);
+  const targetAngle = useRef(-0.45);
   const tilt = useRef(0.05);
   const targetTilt = useRef(0.05);
+  const resumeAt = useRef(0);
+
+  const TOUR_SPEED = 0.35; // radian/detik ≈ satu putaran penuh tiap ~18 detik
+  const RESUME_DELAY = 2.2; // detik diam setelah drag sebelum berputar lagi
 
   const w = 2.0;
-  const board = 0.05; // tebal papan sampul
 
-  // Rasio gambar dipakai agar potongan sampul pada model persis mengikuti
-  // gambar penuh yang diunggah admin, bukan perkiraan tetap.
+  // Simpan: panorama lama dipotong horizontal; novel baru memakai gambar utuh
+  // untuk tiap sisi sehingga desain sampul tidak pernah terpotong atau melar.
   const image = coverTexture?.image;
   const imgAspect = image && image.width && image.height ? image.width / image.height : 1.6;
-  // Sampul penuh (panorama) jauh lebih lebar daripada satu halaman buku.
-  const panorama = imgAspect > 1.1;
+  const panoramaMode = panorama && imgAspect > 1.1;
 
-  // Belakang · punggung · depan dibagi simetris dari satu gambar sampul penuh
-  // (kiri ke kanan), sehingga desain cover tidak terpotong atau melar.
-  const spineRatio = panorama ? (split?.spine ?? 0.05) : 0.05;
+  const spineRatio = panoramaMode ? clampSpine(split?.spine) : 0.05;
   const panelRatio = (1 - spineRatio) / 2;
-  const pageAspect = panorama ? panelRatio * imgAspect : imgAspect;
+  // Lebar satu halaman sampul mengikuti porsi panelnya di gambar panorama,
+  // sehingga teks/desain di cover tidak pernah terpotong atau melar.
+  const pageAspect = panoramaMode ? panelRatio * imgAspect : imgAspect;
   const h = w / (pageAspect || 0.67);
-  const depth = panorama ? (w * spineRatio) / panelRatio : 0.30; // tebal total buku
-  // Punggung buku: potongan tengah panorama punya lebar relatif spineRatio
-  // terhadap total (2 panel + punggung), jadi lebarnya diturunkan dari itu
-  // bukan angka tetap — supaya teks punggung tidak melar.
-  const spineWidth = panorama ? depth : 0.04;
-  const pagesWidth = w - spineWidth;
-  // Blok kertas harus berada DI ANTARA papan sampul, bukan menembusnya.
-  const blockDepth = Math.max(0.04, depth - 0.02);
+  // Tebal buku sebanding dengan lebar punggung pada gambar panorama.
+  const depth = panoramaMode ? (w * spineRatio) / panelRatio : 0.30;
 
-  // UV range untuk masing-masing sisi dari satu gambar sampul penuh
-  // (kiri ke kanan: belakang · punggung · depan)
-  const UV_BACK = [0, panelRatio];
-  const UV_SPINE = [panelRatio, panelRatio + spineRatio];
-  const UV_FRONT = panorama ? [panelRatio + spineRatio, 1.0] : [0, 1];
-  const [frontU, frontW] = UV_FRONT;
-  const [backU, backW] = UV_BACK;
-  const [spineU, spineW] = UV_SPINE;
+  // Rentang potongan horizontal (kiri→kanan: belakang · punggung · depan).
+  const [backU, backW] = panoramaMode ? (split?.back || [0, panelRatio]) : [0, 1];
+  const [spineU, spineW] = panoramaMode ? (split?.spineU || [panelRatio, panelRatio + spineRatio]) : [0, 1];
+  const [frontU, frontW] = panoramaMode ? (split?.front || [panelRatio + spineRatio, 1]) : [0, 1];
 
   const frontTexture = useMemo(() => sliceTexture(coverTexture, [frontU, frontW]), [coverTexture, frontU, frontW]);
-  const backTexture = useMemo(() => sliceTexture(coverTexture, [backU, backW]), [coverTexture, backU, backW]);
-  const spineTexture = useMemo(() => sliceTexture(coverTexture, [spineU, spineW]), [coverTexture, spineU, spineW]);
+  const backTexture = useMemo(
+    () => (panoramaMode ? sliceTexture(coverTexture, [backU, backW]) : null),
+    [panoramaMode, coverTexture, backU, backW]
+  );
+  const spineTexture = useMemo(
+    () => (panoramaMode ? sliceTexture(coverTexture, [spineU, spineW]) : sliceTexture(spineTextureSrc, [0, 1])),
+    [panoramaMode, coverTexture, spineTextureSrc, spineU, spineW]
+  );
+  // Sisi belakang tanpa gambar sendiri dibiarkan tanpa map, jadi material
+  // memakai warna kertas (#f4efe2) alih-alih menggandakan sampul depan.
+  const backMaterialTexture = useMemo(() => {
+    if (panoramaMode) return backTexture;
+    return backUrl ? sliceTexture(prepTexture(backTextureSrc), [0, 1]) : null;
+  }, [panoramaMode, backTexture, backTextureSrc, backUrl]);
 
-  const pageCenterX = spineWidth / 2 + pagesWidth / 2;
+  /* Satu kotak buku dengan 6 material — urutan BoxGeometry: +X, -X, +Y, -Y, +Z, -Z.
+     - +Z (depan)  : potongan sampul depan
+     - -Z (belakang): potongan sampul belakang
+     - -X (kiri)   : potongan punggung
+     - +X (kanan)  : tepi kertas
+     - ±Y          : tepi kertas atas/bawah
+     Pendekatan ini menghapus plane terpisah sehingga tidak ada lagi sisi liar
+     yang ikut bertekstur (penyebab smear pada tampilan sebelumnya). */
+  const bookMaterials = useMemo(() => {
+    const paper = new THREE.MeshStandardMaterial({ color: PAPER_EDGE, roughness: 0.92 });
+    const paperTop = new THREE.MeshStandardMaterial({ color: PAPER_GRAIN, roughness: 0.9 });
+    const front = new THREE.MeshStandardMaterial({ map: frontTexture, roughness: 0.62, metalness: 0.02 });
+    const back = new THREE.MeshStandardMaterial({
+      color: backMaterialTexture ? '#ffffff' : PAPER_SIDE,
+      map: backMaterialTexture,
+      roughness: 0.62,
+      metalness: 0.02,
+    });
+    const spine = new THREE.MeshStandardMaterial({ map: spineTexture, roughness: 0.62, metalness: 0.02 });
+    // Urutan BoxGeometry: +X (tepi), -X (punggung), +Y, -Y, +Z (depan), -Z (belakang)
+    return [paper, spine, paperTop, paperTop, front, back];
+  }, [frontTexture, backMaterialTexture, spineTexture]);
 
-  // Rotasi lambat yang berhenti saat buku dipegang, lalu berlanjut lagi.
+  useEffect(() => () => bookMaterials.forEach((material) => material.dispose()), [bookMaterials]);
+
+  // UI eksplorasi (drag) sengaja tidak ikut memutar sendiri; hanya display hero
+  // yang berputar 360° seperti barang di etalase.
+  useEffect(() => {
+    resumeAt.current = 0;
+  }, [interactive]);
+
+  // Rotasi display: berputar penuh 360° terus-menerus, jeda singkat setelah
+  // pengunjung melepas drag, lalu lanjut dari sudut terakhir tanpa melompat.
   useFrame((_, delta) => {
-    if (autoRotate.current) targetAngle.current = angle.current + delta * 0.52;
-    angle.current += (targetAngle.current - angle.current) * Math.min(1, delta * 10);
-    tilt.current += (targetTilt.current - tilt.current) * Math.min(1, delta * 10);
+    if (!interactive) return;
+    const step = Math.min(delta, 0.1);
+    if (!drag.current.active) {
+      if (resumeAt.current > 0) {
+        resumeAt.current = Math.max(0, resumeAt.current - step);
+      } else {
+        targetAngle.current += step * TOUR_SPEED;
+      }
+    }
+    angle.current += (targetAngle.current - angle.current) * Math.min(1, step * 10);
+    tilt.current += (targetTilt.current - tilt.current) * Math.min(1, step * 10);
     if (group.current) {
       group.current.rotation.y = angle.current;
       group.current.rotation.x = tilt.current;
@@ -277,7 +415,6 @@ const Book = ({ cover, coverType, split, author }) => {
       angle: angle.current,
       tilt: tilt.current,
     };
-    autoRotate.current = false;
   };
 
   const onPointerMove = (event) => {
@@ -294,6 +431,8 @@ const Book = ({ cover, coverType, split, author }) => {
     drag.current.active = false;
     angle.current = targetAngle.current;
     tilt.current = targetTilt.current;
+    // Lanjut berputar dari sudut terakhir setelah jeda singkat.
+    resumeAt.current = RESUME_DELAY;
   };
 
   return (
@@ -306,70 +445,12 @@ const Book = ({ cover, coverType, split, author }) => {
       onPointerCancel={endDrag}
     >
       {/* Geser seluruh buku agar pusatnya tepat di tengah canvas. */}
-      <group position={[-pageCenterX, 0, 0]}>
-        {/* Blok kertas: berada di antara papan sampul agar tepinya rata. */}
-        <mesh position={[pageCenterX, 0, 0]}>
-          <boxGeometry args={[pagesWidth + 0.015, h - 0.07, blockDepth]} />
-          <meshStandardMaterial color={PAPER_SIDE} roughness={0.95} />
+      <group position={[0, 0, 0]}>
+        {/* Buku utuh: satu box dengan 6 material — depan, belakang, dan punggung
+           memakai potongan sampul penuh yang sama, sisi lain kertas. */}
+        <mesh material={bookMaterials}>
+          <boxGeometry args={[w, h, depth]} />
         </mesh>
-
-        {/* Papan sampul depan & belakang (kertas greyboard di bawah cover). */}
-        <mesh position={[pageCenterX, 0, depth / 2 + board / 2]}>
-          <boxGeometry args={[w, h, board]} />
-          <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
-        </mesh>
-        <mesh position={[pageCenterX, 0, -depth / 2 - board / 2]}>
-          <boxGeometry args={[w, h, board]} />
-          <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
-        </mesh>
-
-        {/* Sampul depan — plane satu sisi, potongan kanan dari sampul penuh.
-           Plane dipakai (bukan box) agar tidak ada sisi dalam yang ikut
-           bertekstur dan tampak melar saat buku diputar. */}
-        <mesh position={[pageCenterX, 0, depth / 2 + board + 0.006]}>
-          <planeGeometry args={[w, h]} />
-          <meshStandardMaterial map={frontTexture} roughness={0.6} metalness={0.02} />
-        </mesh>
-
-        {/* Sampul belakang — plane menghadap ke belakang. Bila gambar hanya
-           sampul depan, pakai kertas agar tidak menampilkan potongan salah. */}
-        <mesh position={[pageCenterX, 0, -depth / 2 - board - 0.006]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[w, h]} />
-          {panorama
-            ? <meshStandardMaterial map={backTexture} roughness={0.6} metalness={0.02} />
-            : <meshStandardMaterial color={PAPER_SIDE} roughness={0.8} />}
-        </mesh>
-
-        {/* Tulang buku — plane di sisi kiri, potongan tengah sampul penuh. */}
-        <mesh position={[pageCenterX - pagesWidth / 2 - 0.006, 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
-          <planeGeometry args={[depth, h]} />
-          {panorama
-            ? <meshStandardMaterial map={spineTexture} roughness={0.6} metalness={0.02} />
-            : <meshStandardMaterial color={PAPER_SIDE} roughness={0.8} />}
-        </mesh>
-
-        {/* Tepi atas & bawah blok halaman. */}
-        <mesh position={[pageCenterX, h / 2 - 0.02, 0]}>
-          <boxGeometry args={[pagesWidth + 0.01, 0.03, blockDepth - 0.01]} />
-          <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
-        </mesh>
-        <mesh position={[pageCenterX, -h / 2 + 0.02, 0]}>
-          <boxGeometry args={[pagesWidth + 0.01, 0.03, blockDepth - 0.01]} />
-          <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
-        </mesh>
-
-        {/* Tepi kanan halaman (fore-edge). */}
-        <mesh position={[pageCenterX + pagesWidth / 2 + 0.008, 0, 0]}>
-          <boxGeometry args={[0.016, h - 0.07, blockDepth]} />
-          <meshStandardMaterial color={PAPER_EDGE} roughness={0.85} />
-        </mesh>
-        {/* Garis lembaran agar terlihat seperti tumpukan kertas. */}
-        {[-1, 1].map((side) => (
-          <mesh key={side} position={[pageCenterX + pagesWidth / 2 + 0.011, side * (h / 2 - 0.1), 0]}>
-            <boxGeometry args={[0.016, 0.02, blockDepth - 0.01]} />
-            <meshStandardMaterial color={PAPER_GRAIN} roughness={0.9} />
-          </mesh>
-        ))}
       </group>
     </group>
   );
@@ -377,25 +458,37 @@ const Book = ({ cover, coverType, split, author }) => {
 
 /* Canvas dipakai ulang untuk hero dan seluruh kartu koleksi, sehingga setiap
    novel yang diterbitkan admin tampil dengan model buku 3D yang sama. */
-export const BookModel = ({ cover, coverType = 'front', split = { back: 0.475, front: 0.475, spine: 0.05 }, author = '', zoom = 6.0, interactive = true }) => (
+export const BookModel = ({ cover, spine = '', back = '', panorama = false, split = { spine: 0.05, back: [0, 0.475], spineU: [0.475, 0.525], front: [0.525, 1] }, author = '', zoom = 6.0, interactive = true }) => (
   <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
     <PerspectiveCamera makeDefault position={[0, 0.1, zoom]} fov={40} />
     <ambientLight intensity={1.1} />
     <directionalLight position={[3, 4, 5]} intensity={1.1} />
     <directionalLight position={[-4, -2, 2]} intensity={0.3} />
     <Suspense fallback={null}>
-      <Book key={`${cover}|${coverType}`} cover={cover} coverType={coverType} split={split} author={author} />
+      <Book key={`${cover}|${spine}|${back}|${panorama}`} cover={cover} spine={spine} back={back} panorama={panorama} split={split} author={author} interactive={interactive} />
     </Suspense>
-    <OrbitControls enablePan={false} enableZoom={interactive} minDistance={4} maxDistance={9} />
+    {/* OrbitControls hanya untuk zoom; rotasi buku diatur oleh drag sendiri
+       agar tidak dobel dengan putaran display. */}
+    <OrbitControls enablePan={false} enableRotate={false} enableZoom={interactive} minDistance={4} maxDistance={9} />
   </Canvas>
 );
 
-const showcaseModelOf = (novel) => ({
-  cover: mediaUrl(coverOf(novel)),
-  coverType: coverTypeOf(novel),
-  split: splitOf(novel),
-  author: novel?.metadata?.author?.trim() || '',
-});
+const showcaseModelOf = (novel) => {
+  const sides = sidesOf(novel);
+  // "http..." dibiarkan apa adanya; path publik tetap relatif terhadap situs,
+  // sedangkan path unggahan hanya boleh berada di situs sendiri.
+  const absolute = (url) => (!url || /^https?:\/\//i.test(url) ? url : `${API_URL}${url}`);
+  const coverIsPublic = sides.front && !/^https?:\/\//i.test(sides.front);
+  const toCoverUrl = coverIsPublic ? (url) => url : absolute;
+  return {
+    cover: toCoverUrl(sides.front),
+    spine: sides.spine ? toCoverUrl(sides.spine) : '',
+    back: sides.back ? toCoverUrl(sides.back) : '',
+    panorama: usesPanoramaFallback(novel),
+    split: splitOf(novel),
+    author: novel?.metadata?.author?.trim() || '',
+  };
+};
 
 const BookCanvas = ({ novel }) => (
   <div className="canvas-section-3d">
@@ -421,6 +514,7 @@ const BrandHeader = () => {
         <a href="#novel-unggulan" className="novel-header-brand">hanif®</a>
         <nav className="novel-header-nav" aria-label="Navigasi utama">
           <a href="#koleksi">Koleksi</a>
+          <Link to="/fragments">Fragments</Link>
           <a href="#contact">Bicara dengan penulis</a>
         </nav>
       </div>
@@ -439,11 +533,25 @@ const NovelCard = ({ novel, onOpen }) => (
   </button>
 );
 
-const Novel3DShowcase = () => {
+/* Halaman /novel/:novelId: novel tunggal yang bisa dibagikan langsung.
+   Showcase utama dipakai ulang; alamat yang tidak dikenal kembali ke beranda. */
+const NovelRoute = () => {
+  const { novelId } = useParams();
+  const navigate = useNavigate();
+  return (
+    <Novel3DShowcase
+      focusId={novelId ? decodeURIComponent(novelId) : null}
+      onFocusMissing={() => navigate('/portfolio', { replace: true })}
+      onFocusChange={(contentId) => navigate(novelPath(contentId), { replace: true })}
+    />
+  );
+};
+
+const Novel3DShowcase = ({ focusId = null, onFocusMissing = null, onFocusChange = null }) => {
   const [novels, setNovels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showSynopsis, setShowSynopsis] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(focusId);
 
   useEffect(() => {
     let active = true;
@@ -461,6 +569,13 @@ const Novel3DShowcase = () => {
     return () => { active = false; };
   }, []);
 
+  // /novel/:id yang tidak ada: kembali ke showcase utuh, bukan halaman kosong.
+  useEffect(() => {
+    if (!focusId || loading) return;
+    const exists = novels.some((novel) => novel.content_id === focusId);
+    if (!exists && onFocusMissing) onFocusMissing();
+  }, [focusId, loading, novels, onFocusMissing]);
+
   const selectedNovel = useMemo(
     () => novels.find((novel) => novel.content_id === selectedId) || novels[0],
     [novels, selectedId]
@@ -473,6 +588,10 @@ const Novel3DShowcase = () => {
   const openNovel = (contentId) => {
     setSelectedId(contentId);
     setShowSynopsis(false);
+    // Bila sedang di /novel/:id, alamat ikut berganti agar bisa dibagikan.
+    if (focusId && contentId !== focusId && onFocusChange) {
+      onFocusChange(contentId);
+    }
     if (typeof document !== 'undefined') {
       document.getElementById('novel-unggulan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -488,8 +607,6 @@ const Novel3DShowcase = () => {
   const author = metadata.author?.trim() || 'Mohammad Hanifuddin Fuadi';
   const introVideo = metadata.intro_video || selectedNovel?.intro_video || '';
   const musicUrl = metadata.music_url || selectedNovel?.music_url || '';
-  const autoplayVideo = metadata.autoplay_video === true;
-  const autoplayMusic = metadata.autoplay_music === true;
 
   return (
     <div className="novel-page">
@@ -501,9 +618,6 @@ const Novel3DShowcase = () => {
             {selectedNovel ? (
               <>
                 <BookCanvas key={selectedNovel.content_id} novel={selectedNovel} />
-
-                {introVideo && <VideoClip src={introVideo} autoplay={autoplayVideo} />}
-                {musicUrl && <BackgroundMusic src={musicUrl} autoplay={autoplayMusic} />}
 
                 <div className="info-section">
                   <p className="info-badge">{badge}</p>
@@ -547,14 +661,14 @@ const Novel3DShowcase = () => {
                         {introVideo && (
                           <div className="novel-media-section">
                             <p className="novel-media-label">Video Cuplikan</p>
-                            <VideoClip src={introVideo} autoplay={true} />
+                            <VideoClip src={introVideo} autoplay active={showSynopsis} />
                           </div>
                         )}
 
                         {musicUrl && (
                           <div className="novel-media-section">
                             <p className="novel-media-label">Lagu Pengantar</p>
-                            <BackgroundMusic src={musicUrl} autoplay={true} />
+                            <BackgroundMusic src={musicUrl} active={showSynopsis} />
                           </div>
                         )}
                       </div>
@@ -565,7 +679,7 @@ const Novel3DShowcase = () => {
             ) : (
               <div className="showcase-awaiting" aria-live="polite">
                 <p>Koleksi novel</p>
-                <h1 id="featured-title">{loading ? 'Menyiapkan showcase novel…' : 'Karya baru akan segera hadir.'}</h1>
+                <h1 id="featured-title" className="showcase-awaiting-title">{loading ? 'Menyiapkan showcase novel…' : 'Karya baru akan segera hadir.'}</h1>
                 <span>{loading ? 'Sebentar lagi sampul novel ditampilkan.' : 'Novel yang diterbitkan akan ditampilkan di sini.'}</span>
               </div>
             )}
@@ -595,3 +709,4 @@ const Novel3DShowcase = () => {
 };
 
 export default Novel3DShowcase;
+export { NovelRoute };

@@ -30,3 +30,200 @@
 .portfolio-inquiry-row strong{flex:1}
 .portfolio-inquiry-delete{background:#ffffff1a;border:1px solid #ffb3b344;border-radius:7px;color:#ffb3b3;cursor:pointer;font:inherit;padding:7px 14px;transition:background .2s ease}
 .portfolio-inquiry-delete:hover{background:#ffb3b322}
+
+/* ==========================================================================
+   Editor sampul buku 3D — tiga slot unggah (depan · punggung · belakang).
+   Tiap slot punya pratinjau sendiri sebelum gambar diterapkan.
+   ========================================================================== */
+.cover-fold-editor {
+  border: 1px solid #e2e2e2;
+  border-radius: 14px;
+  padding: 18px 20px 22px;
+  background: #fafafa;
+  margin-top: 6px;
+}
+
+.cover-editor-heading {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.cover-editor-notice {
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: #1a7a3a;
+}
+
+.cover-editor-notice.is-error {
+  color: #b23b3b;
+}
+
+.cover-editor-tip {
+  font-size: 12px;
+  color: #888;
+  margin: 0 0 14px;
+  line-height: 1.55;
+}
+
+.cover-slots {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+
+.cover-slot {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.cover-slot-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 190px;
+  border-radius: 9px;
+  border: 1px dashed #d5d5d5;
+  background: #f6f6f6;
+  overflow: hidden;
+}
+
+.cover-slot-frame.is-empty {
+  background: repeating-linear-gradient(45deg, #f7f7f7, #f7f7f7 10px, #f1f1f1 10px, #f1f1f1 20px);
+}
+
+.cover-slot-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+  display: block;
+}
+
+/* Punggung buku sempit memanjang: bingkai lebih tinggi agar bentuknya terbaca. */
+.cover-slot-spine_cover .cover-slot-frame {
+  height: 230px;
+}
+
+.cover-slot-placeholder {
+  font-size: 12px;
+  color: #999;
+}
+
+.cover-slot-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  background: #1a1a1a;
+  color: #fff;
+  font-size: 10px;
+  letter-spacing: .04em;
+  border-radius: 999px;
+  padding: 4px 9px;
+}
+
+.cover-slot figcaption {
+  display: grid;
+  gap: 2px;
+}
+
+.cover-slot figcaption strong {
+  font-size: 13px;
+  color: #1a1a1a;
+}
+
+.cover-slot figcaption small {
+  font-size: 11px;
+  color: #888;
+  line-height: 1.45;
+}
+
+.cover-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cover-slot-pick,
+.cover-slot-apply,
+.cover-slot-cancel {
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  padding: 7px 12px;
+  transition: all .2s ease;
+  text-align: center;
+}
+
+.cover-slot-pick {
+  background: #fff;
+  border: 1px solid #d8d8d8;
+  color: #444;
+}
+
+.cover-slot-pick:hover:not(.is-disabled) {
+  border-color: #1a1a1a;
+  color: #1a1a1a;
+}
+
+.cover-slot-pick.is-disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.cover-slot-apply {
+  background: #1a1a1a;
+  border: 1px solid #1a1a1a;
+  color: #fff;
+}
+
+.cover-slot-apply:hover:not(:disabled) {
+  background: #333;
+}
+
+.cover-slot-cancel {
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  color: #666;
+}
+
+.cover-slot-cancel:hover:not(:disabled) {
+  border-color: #b23b3b;
+  color: #b23b3b;
+}
+
+.cover-slot-apply:disabled,
+.cover-slot-cancel:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.cover-slot-error {
+  margin: 0;
+  font-size: 11px;
+  color: #b23b3b;
+  line-height: 1.45;
+}
+
+@media (max-width: 760px) {
+  .cover-slots {
+    grid-template-columns: 1fr;
+  }
+}
+.portfolio-media-preview,
+.portfolio-form video {
+  border-radius: 10px;
+  background: #000;
+  max-height: 240px;
+  width: 100%;
+  max-width: 480px;
+}

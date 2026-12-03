@@ -1,55 +1,66 @@
 import React, { useState, useEffect } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import './PortfolioNav.css';
 
 const PortfolioNav = () => {
+  const { pathname } = useLocation();
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState('about');
 
-  // Define navigation links explicitly
+  // Define navigation links explicitly. Fragments dan Journal punya halaman
+  // sendiri; Contact tetap anchor di beranda showcase.
   const navLinks = [
-    { text: 'Fragments', href: '#works' },
-    { text: 'Journal', href: '#journal' },
-    { text: 'Tentang', href: '#about' },
-    { text: 'Connect', href: '#contact' }
+    { text: 'Fragments', to: '/fragments' },
+    { text: 'Journal', to: '/journal' },
+    { text: 'Contact', to: '/portfolio#contact', section: 'contact' }
   ];
 
-  // Scroll tracking effect
+  const isHome = pathname === '/' || pathname === '/portfolio';
+
   useEffect(() => {
+    setIsScrolled(window.scrollY > 50);
+    if (!isHome) return undefined;
+
+    // Section aktif di beranda; hanya berjalan ketika section-nya ada.
     const handleScroll = () => {
       setIsScrolled(window.scrollY > 50);
-
-      // Find current active section
       const marker = window.scrollY + window.innerHeight * 0.36;
-      const orderedSections = ['about', 'works', 'journal', 'contact'];
-      const current = orderedSections.reduce((activeId, id) => {
+      let current = 'about';
+      ['about', 'contact'].forEach((id) => {
         const section = document.getElementById(id);
-        return section && section.offsetTop <= marker ? id : activeId;
-      }, 'about');
+        if (section && section.offsetTop <= marker) current = id;
+      });
       setActiveSection(current);
     };
 
-    window.addEventListener('scroll', handleScroll);
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+  }, [isHome]);
+
+  const isActive = (link) => {
+    if (link.section) return isHome && activeSection === link.section;
+    return pathname.startsWith(link.to);
+  };
 
   return (
     <nav className={`portfolio-nav ${isScrolled ? 'scrolled' : ''}`}>
       <div className="nav-container">
         {/* Brand Logo */}
-        <a href="#" className="nav-brand">hanif®</a>
+        <Link to="/portfolio" className="nav-brand">hanif®</Link>
 
         {/* Navigation Links */}
         <div className={`nav-links ${mobileMenuOpen ? 'mobile-open' : ''}`}>
-          {navLinks.map((link, index) => (
-            <a
-              key={index}
-              href={link.href}
-              className={`nav-link ${activeSection === link.href.slice(1) ? 'active' : ''}`}
+          {navLinks.map((link) => (
+            <Link
+              key={link.text}
+              to={link.to}
+              className={`nav-link ${isActive(link) ? 'active' : ''}`}
               onClick={() => setMobileMenuOpen(false)}
             >
               {link.text}
-            </a>
+            </Link>
           ))}
         </div>
 

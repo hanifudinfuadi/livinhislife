@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import './JournalSection.css';
 
 const BACKEND_URL = (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000');
@@ -31,7 +32,12 @@ const splitParagraphs = (text) =>
     .map((part) => part.trim())
     .filter(Boolean);
 
+// Alamat baca journal (sama dengan route /journal/:articleKey di App.js).
+const articlePath = (article) => `/journal/${encodeURIComponent(article.slug || article.article_id)}`;
+
 const JournalSection = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openKey = searchParams.get('post');
   const [isVisible, setIsVisible] = useState(false);
   const [articles, setArticles] = useState([]);
   const [selectedArticle, setSelectedArticle] = useState(null);
@@ -48,7 +54,15 @@ const JournalSection = () => {
   const closeArticle = useCallback(() => {
     setSelectedArticle(null);
     setVideoMuted(true);
-  }, []);
+    // Buang ?post=… agar tautan yang dibagikan kembali tidak terus membuka modal.
+    if (openKey) {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete('post');
+        return next;
+      }, { replace: true });
+    }
+  }, [openKey, setSearchParams]);
 
   useEffect(() => {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -68,6 +82,12 @@ const JournalSection = () => {
       .finally(() => setLoading(false));
     return () => controller?.abort();
   }, []);
+
+  useEffect(() => {
+    if (!openKey || !articles.length) return;
+    const match = articles.find((article) => article.slug === openKey || article.article_id === openKey);
+    if (match) setSelectedArticle(match);
+  }, [openKey, articles]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -205,6 +225,9 @@ const JournalSection = () => {
                       {hasBody ? 'Baca selengkapnya →' : 'Buka journal →'}
                     </button>
                   )}
+                  <Link className="article-permalink" to={articlePath(article)}>
+                    Halaman journal ↗
+                  </Link>
                 </div>
               </article>
             );
@@ -302,6 +325,14 @@ const JournalSection = () => {
                 ))}
               </div>
             )}
+
+            <Link
+              className="article-modal-permalink"
+              to={articlePath(selectedArticle)}
+              onClick={closeArticle}
+            >
+              Buka di halaman journal →
+            </Link>
           </article>
         </div>,
         document.body

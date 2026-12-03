@@ -1,0 +1,5 @@
+[project]
+name = "app"
+version = "0.1.0"
+dependencies = [ "fastapi==0.110.1", "mangum==0.17.0", "motor==3.7.1", "pymongo==4.18.2", "pydantic==2.14.3", "python-dotenv==1.2.4", "python-multipart==0.0.33", "email-validator==2.3.0", "pypdf", "python-docx" ]
+requires-python = ">=3.12"

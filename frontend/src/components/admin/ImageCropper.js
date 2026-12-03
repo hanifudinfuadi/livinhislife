@@ -11,6 +11,16 @@ const ASPECTS = {
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
+/* Error jaringan tidak membawa .message yang informatif; jangan tampilkan
+   "Failed to fetch" mentah ke admin. */
+const friendlyUploadMessage = (error) => {
+  const raw = String(error?.message || '').trim();
+  if (!raw || /failed to fetch|load failed|networkerror|network request failed/i.test(raw)) {
+    return 'Koneksi ke server terputus saat mengunggah. Periksa jaringan lalu coba lagi.';
+  }
+  return raw;
+};
+
 const viewportHeight = () => (typeof window === 'undefined' ? 900 : window.innerHeight);
 const viewportWidth = () => (typeof window === 'undefined' ? 1440 : window.innerWidth);
 
@@ -141,7 +151,7 @@ const ImageCropper = ({ src, title = 'Atur gambar', fileName = 'gambar', onCance
     try {
       await task();
     } catch (taskError) {
-      setError(taskError?.message || 'Gambar gagal diunggah. Coba lagi.');
+      setError(friendlyUploadMessage(taskError));
     } finally {
       setBusy(false);
     }

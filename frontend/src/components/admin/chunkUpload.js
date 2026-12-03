@@ -17,6 +17,10 @@ const kindOf = (file) => {
 
 const PART_RETRIES = 2;
 
+// Kegagalan sementara di sisi server (penyimpanan sibuk, rate limit, timeout).
+// 401/403/400 tidak boleh diulang karena bukan masalah sesaat.
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const postPart = async (api, uploadId, index, chunk) => {
@@ -29,7 +33,26 @@ const postPart = async (api, uploadId, index, chunk) => {
     body: data,
     credentials: 'include',
   });
-  if (!response.ok) throw new Error(await describeUploadError(response));
+  if (!response.ok) {
+    const error = new Error(await describeUploadError(response));
+    error.status = response.status;
+    throw error;
+  }
+};
+
+const postFinish = async (api, body) => {
+  const response = await fetch(`${api}/api/portfolio/upload-finish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = new Error(await describeUploadError(response));
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
 };
 
 /**
@@ -63,14 +86,24 @@ export const uploadImageInParts = async (api, file, onProgress) => {
     if (onProgress) onProgress(Math.round(((index + 1) / total) * 95));
   }
 
-  const response = await fetch(`${api}/api/portfolio/upload-finish`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ upload_id: uploadId, kind, filename: name, content_type: file.type || '' }),
-  });
-  if (!response.ok) throw new Error(await describeUploadError(response));
-  const uploaded = await response.json();
+  // Rakit di server. Kegagalan penyimpanan bersifat sementara → ulangi beberapa kali.
+  let uploaded;
+  let attempt = 0;
+  for (;;) {
+    try {
+      uploaded = await postFinish(api, {
+        upload_id: uploadId,
+        kind,
+        filename: name,
+        content_type: file.type || '',
+      });
+      break;
+    } catch (error) {
+      if (attempt >= PART_RETRIES || !RETRYABLE_STATUS.has(error.status)) throw error;
+      attempt += 1;
+      await sleep(600 * attempt);
+    }
+  }
   if (onProgress) onProgress(100);
   return uploaded;
 };

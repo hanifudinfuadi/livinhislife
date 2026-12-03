@@ -1,7 +1,11 @@
 import React, { useEffect } from "react";
 import "./App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import Novel3DShowcase from "./components/portfolio/Novel3DShowcase";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import Novel3DShowcase, { NovelRoute } from "./components/portfolio/Novel3DShowcase";
+import WorkDetail from "./components/portfolio/WorkDetail";
+import JournalIndex from "./components/portfolio/JournalIndex";
+import JournalArticle from "./components/portfolio/JournalArticle";
+import FragmentsIndex from "./components/portfolio/FragmentsIndex";
 import Login from "./components/Login";
 import ResetPassword from "./components/ResetPassword";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -34,6 +38,20 @@ function AppRouter() {
     <Routes>
       <Route path="/" element={<PortfolioHome />} />
       <Route path="/portfolio" element={<PortfolioHome />} />
+
+      {/* Alamat langsung satu novel: /novel/:novelId. Showcase yang sama
+          dipakai, hanya novel terpilih yang berbeda. */}
+      <Route path="/novel/:novelId" element={<NovelRoute />} />
+
+      {/* Satu halaman detail untuk tiap fragment/dokumentasi terbit.
+          Kartu di beranda mengarah ke sini lewat /fragments/:contentId. */}
+      <Route path="/fragments" element={<FragmentsIndex />} />
+      <Route path="/fragments/:contentId" element={<WorkDetail />} />
+
+      {/* Journal punya alamat sendiri agar bisa dibagikan dan di-bookmark. */}
+      <Route path="/journal" element={<JournalIndex />} />
+      <Route path="/journal/:articleKey" element={<JournalArticle />} />
+
       <Route path="/login" element={<Login />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route
@@ -48,6 +66,8 @@ function AppRouter() {
         {ADMIN_MENU.map((item) => (
           <Route key={item.slug} path={item.slug} element={<AdminSection section={item.slug} />} />
         ))}
+        {/* Slug admin yang tidak dikenal kembali ke ringkasan, bukan halaman kosong. */}
+        <Route path="*" element={<Navigate to="/admin" replace />} />
       </Route>
       <Route path="*" element={<NotFoundRedirect />} />
     </Routes>

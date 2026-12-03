@@ -266,7 +266,7 @@ const WorkDetail = () => {
         <div className="wd-status">
           <h1>Fragments tidak ditemukan</h1>
           <p>Fragments yang Anda cari mungkin sudah tidak tersedia.</p>
-          <Link className="wd-back-link" to="/portfolio#works">
+          <Link className="wd-back-link" to="/fragments">
             ← Kembali ke daftar fragments
           </Link>
         </div>
@@ -280,7 +280,7 @@ const WorkDetail = () => {
 
       <article className="wd-hero">
         <div className="wd-hero-inner">
-          <Link className="wd-back-link" to="/portfolio#works">
+          <Link className="wd-back-link" to="/fragments">
             ← Semua fragments
           </Link>
           <div className="wd-meta">

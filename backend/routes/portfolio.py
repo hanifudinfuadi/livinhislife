@@ -114,7 +114,16 @@ async def upload_media(
         if not _looks_like_image(data[:12]):
             raise HTTPException(status_code=400, detail="Berkas bukan gambar yang valid")
         filename = f"{uuid.uuid4().hex}{ext}"
-        await save_upload(db, filename, data)
+        try:
+            await save_upload(db, filename, data)
+        except HTTPException:
+            raise
+        except Exception:
+            # Penyimpanan (GridFS/Cloudinary/disk) gagal: jangan bocorkan 500 HTML.
+            raise HTTPException(
+                status_code=503,
+                detail="Penyimpanan media gagal menyimpan gambar. Periksa koneksi database/penyimpanan lalu coba lagi.",
+            )
         results.append({"url": media_url(filename), "name": file.filename})
     return results
 
@@ -243,7 +252,16 @@ async def upload_finish(
 
     filename = f"{uuid.uuid4().hex}{ext}"
     try:
-        await save_upload_path(get_db(request), filename, assembled)
+        try:
+            await save_upload_path(get_db(request), filename, assembled)
+        except HTTPException:
+            raise
+        except Exception:
+            # Penyimpanan (GridFS/Cloudinary/disk) gagal: jangan bocorkan 500 HTML.
+            raise HTTPException(
+                status_code=503,
+                detail="Penyimpanan media gagal menyimpan gambar. Periksa koneksi database/penyimpanan lalu coba lagi.",
+            )
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return {"url": media_url(filename), "name": payload.filename, "size": total}
