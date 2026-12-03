@@ -24,9 +24,9 @@ const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${u
    (belakang · tulang · depan) atau sampul depan terpisah; sampul panorama
    selalu diutamakan karena paling setia pada desain cover aslinya. */
 const coverOf = (novel) => (
-  novel?.metadata?.full_cover
+  novel?.images?.[0]
+  || novel?.metadata?.full_cover
   || novel?.metadata?.front_cover
-  || novel?.images?.[0]
   || FALLBACK_COVER
 );
 
@@ -175,10 +175,13 @@ const BackgroundMusic = ({ src, autoplay }) => {
 const sliceTexture = (texture, [x, wdt]) => {
   if (!texture) return texture;
   const sliced = texture.clone();
-  sliced.wrapS = THREE.ClampToEdgeWrapping;
+  // repeat + offset hanya bekerja dengan RepeatWrapping; ClampToEdge membuat
+  // piksel terakhir terulur ke seluruh permukaan (tampak seperti smear).
+  sliced.wrapS = THREE.RepeatWrapping;
   sliced.wrapT = THREE.ClampToEdgeWrapping;
   sliced.offset.set(x, 0);
   sliced.repeat.set(wdt, 1);
+  sliced.matrixAutoUpdate = true;
   sliced.colorSpace = THREE.SRGBColorSpace;
   sliced.anisotropy = 8;
   sliced.needsUpdate = true;
@@ -320,26 +323,26 @@ const Book = ({ cover, coverType, split, author }) => {
           <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
         </mesh>
 
-        {/* Sampul depan — potongan kanan dari gambar sampul penuh. */}
-        <mesh position={[pageCenterX, 0, depth / 2 + board + 0.002]}>
-          <boxGeometry args={[w, h, 0.04]} />
+        {/* Sampul depan — plane satu sisi, potongan kanan dari sampul penuh.
+           Plane dipakai (bukan box) agar tidak ada sisi dalam yang ikut
+           bertekstur dan tampak melar saat buku diputar. */}
+        <mesh position={[pageCenterX, 0, depth / 2 + board + 0.006]}>
+          <planeGeometry args={[w, h]} />
           <meshStandardMaterial map={frontTexture} roughness={0.6} metalness={0.02} />
         </mesh>
 
-        {/* Sampul belakang — potongan kiri dari gambar sampul penuh. Bila gambar
-           hanya sampul depan, pakai kertas agar tidak menampilkan potongan salah. */}
-        <mesh position={[pageCenterX, 0, -depth / 2 - board - 0.002]} rotation={[0, Math.PI, 0]}>
-          <boxGeometry args={[w, h, 0.04]} />
+        {/* Sampul belakang — plane menghadap ke belakang. Bila gambar hanya
+           sampul depan, pakai kertas agar tidak menampilkan potongan salah. */}
+        <mesh position={[pageCenterX, 0, -depth / 2 - board - 0.006]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[w, h]} />
           {panorama
             ? <meshStandardMaterial map={backTexture} roughness={0.6} metalness={0.02} />
             : <meshStandardMaterial color={PAPER_SIDE} roughness={0.8} />}
         </mesh>
 
-        {/* Tulang buku di sisi kiri — potongan tengah dari gambar sampul penuh,
-           menyatu dengan sampul depan dan belakang. Lebar punggung = spineWidth,
-           tebal (Z) mengikuti ketebalan buku. */}
-        <mesh position={[pageCenterX - pagesWidth / 2 - 0.002, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <boxGeometry args={[depth, h, spineWidth]} />
+        {/* Tulang buku — plane di sisi kiri, potongan tengah sampul penuh. */}
+        <mesh position={[pageCenterX - pagesWidth / 2 - 0.006, 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
+          <planeGeometry args={[depth, h]} />
           {panorama
             ? <meshStandardMaterial map={spineTexture} roughness={0.6} metalness={0.02} />
             : <meshStandardMaterial color={PAPER_SIDE} roughness={0.8} />}

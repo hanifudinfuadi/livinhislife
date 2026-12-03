@@ -12,7 +12,7 @@ const categories = [
   { kind: 'creative', label: 'Tulisan Kreatif' },
   { kind: 'novel', label: 'Novel Resmi' },
 ];
-const fresh = { title: '', category: '', description: '', body: '', images: [], metadata: { autoplay_video: false, autoplay_music: false, full_cover: '' }, published: false, music_url: '', music_title: '', intro_video: '', font: '' };
+const fresh = { title: '', category: '', description: '', body: '', images: [], metadata: { autoplay_video: false, autoplay_music: false }, published: false, music_url: '', music_title: '', intro_video: '', font: '' };
 
 const FONTS = [
   { value: '', label: 'Bawaan (Georgia)', family: 'Georgia, Times New Roman, serif' },
@@ -238,19 +238,6 @@ const PortfolioManager = ({ channel }) => {
     if (!cropper) startNextCrop(next);
   };
 
-  const handleFullCover = async (event) => {
-    const file = event.target.files[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      const url = await uploadBlob(file);
-      setForm((current) => ({ ...current, metadata: { ...current.metadata, full_cover: url } }));
-      setNotice('Sampul penuh berhasil diunggah.');
-    } catch (error) {
-      setNotice(error.message);
-    }
-  };
-
   const acceptUpload = (url, target) => {
     if (target.index === null || target.index === undefined) {
       setForm((current) => ({ ...current, images: [...current.images, url] }));
@@ -338,7 +325,7 @@ const PortfolioManager = ({ channel }) => {
   const edit = (item) => {
     setEditing(item.content_id);
     setEditingTitle(item.title || '');
-    setForm({ title: item.title, category: item.category, description: item.description || '', body: item.body || '', images: item.images || [], metadata: { autoplay_video: item.metadata?.autoplay_video ?? false, autoplay_music: item.metadata?.autoplay_music ?? false, full_cover: item.metadata?.full_cover || '', author: item.metadata?.author || '', tagline: item.metadata?.tagline || '', badge: item.metadata?.badge || '', price: item.metadata?.price || '', pages: item.metadata?.pages || '', isbn: item.metadata?.isbn || '', publisher: item.metadata?.publisher || '', order_url: item.metadata?.order_url || '' }, published: item.published, music_url: item.music_url || '', music_title: item.music_title || '', intro_video: item.intro_video || '', font: item.font || '' });
+    setForm({ title: item.title, category: item.category, description: item.description || '', body: item.body || '', images: item.images || [], metadata: { autoplay_video: item.metadata?.autoplay_video ?? false, autoplay_music: item.metadata?.autoplay_music ?? false, author: item.metadata?.author || '', tagline: item.metadata?.tagline || '', badge: item.metadata?.badge || '', price: item.metadata?.price || '', pages: item.metadata?.pages || '', isbn: item.metadata?.isbn || '', publisher: item.metadata?.publisher || '', order_url: item.metadata?.order_url || '' }, published: item.published, music_url: item.music_url || '', music_title: item.music_title || '', intro_video: item.intro_video || '', font: item.font || '' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -458,15 +445,6 @@ const PortfolioManager = ({ channel }) => {
       <label className="portfolio-publish"><input type="checkbox" checked={form.metadata.autoplay_video} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, autoplay_video: e.target.checked } })} /> Putar video cuplikan otomatis saat dibuka (autoplay & loop)</label>
       <label className="portfolio-publish"><input type="checkbox" checked={form.metadata.autoplay_music} onChange={(e) => setForm({ ...form, metadata: { ...form.metadata, autoplay_music: e.target.checked } })} /> Putar lagu pengantar otomatis saat dibuka (autoplay & loop)</label>
 
-      <div className="portfolio-upload-row">
-        <label>Sampul penuh (3D book, format WEBP disarankan)</label>
-        <input ref={fileInput} type="file" accept="image/*" onChange={handleFullCover} hidden />
-        <button type="button" className="portfolio-upload-btn" onClick={() => fileInput.current?.click()}>
-          {form.metadata.full_cover ? 'Ganti sampul penuh' : 'Unggah sampul penuh'}
-        </button>
-        {form.metadata.full_cover && <button type="button" className="portfolio-photo-remove" onClick={() => setForm({ ...form, metadata: { ...form.metadata, full_cover: '' } })}>Hapus sampul</button>}
-        <span className="portfolio-upload-note">Satu gambar sampul penuh (depan + belakang + punggung) untuk tampilan buku 3D.</span>
-      </div>
       <label className="portfolio-publish"><input type="checkbox" checked={form.published} onChange={(e) => setForm({ ...form, published: e.target.checked })} /> Terbitkan di showcase publik</label>
       <div className="portfolio-form-actions"><button className="admin-card-btn admin-card-btn-active" disabled={busy}>{busy ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Simpan konten'}</button>{editing && <button type="button" onClick={cancelEdit}>Batal</button>}</div>{notice && <p role="status">{notice}</p>}
     </form>
