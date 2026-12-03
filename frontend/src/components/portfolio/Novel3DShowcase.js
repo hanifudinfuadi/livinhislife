@@ -222,7 +222,7 @@ const Book = ({ cover, coverType, split, author }) => {
 
   // Rotasi lambat yang berhenti saat buku dipegang, lalu berlanjut lagi.
   useFrame((_, delta) => {
-    if (autoRotate.current) targetAngle.current = angle.current + delta * 0.26;
+    if (autoRotate.current) targetAngle.current = angle.current + delta * 0.52;
     angle.current += (targetAngle.current - angle.current) * Math.min(1, delta * 10);
     tilt.current += (targetTilt.current - tilt.current) * Math.min(1, delta * 10);
     if (group.current) {
