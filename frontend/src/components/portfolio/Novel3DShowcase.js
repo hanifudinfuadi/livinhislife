@@ -24,13 +24,13 @@ const mediaUrl = (url) => (!url || url.startsWith('http') ? url : `${API_URL}${u
    (belakang · tulang · depan) atau sampul depan terpisah; sampul panorama
    selalu diutamakan karena paling setia pada desain cover aslinya. */
 const coverOf = (novel) => (
-  novel?.metadata?.front_cover
-  || novel?.metadata?.full_cover
+  novel?.metadata?.full_cover
+  || novel?.metadata?.front_cover
   || novel?.images?.[0]
   || FALLBACK_COVER
 );
 
-const PANORAMA_RATIO = 1.6;
+const PANORAMA_RATIO = 1.1;
 
 /* Jenis sampul ditandai admin lewat metadata.cover_type ("panorama" untuk satu
    gambar utuh, "front" untuk sampul depan saja). Bila belum ditandai, rasio
@@ -47,11 +47,13 @@ const coverTypeOf = (novel) => {
 const isPanorama = (novel) => coverTypeOf(novel) === 'panorama';
 void isPanorama;
 
-/* Porsi bagian belakang pada gambar panorama. Default 42% (sesuai sampul
-   "sampul utuh"); admin dapat menyesuaikan lewat metadata.spine_ratio. */
+/* Bagi gambar sampul penuh menjadi belakang · punggung · depan secara simetris.
+   Lebar punggung default 5% (sesuai "sampul utuh"); admin dapat menyesuaikan
+   lewat metadata.spine_ratio agar potongan model setia pada sampul unggahan. */
 const splitOf = (novel) => {
-  const back = Math.min(0.46, Math.max(0.32, Number(novel?.metadata?.spine_ratio) || 0.42));
-  return { back, front: 1 - back };
+  const spine = Math.min(0.10, Math.max(0.02, Number(novel?.metadata?.spine_ratio) || 0.05));
+  const panel = (1 - spine) / 2;
+  return { back: panel, front: panel, spine };
 };
 
 const descriptionOf = (novel) => {
@@ -167,13 +169,20 @@ const BackgroundMusic = ({ src, autoplay }) => {
    Buku 3D
    ========================================================================== */
 
-/* Geser UV per mesh sehingga satu gambar sampul penuh dapat dipotong untuk
-   depan, punggung, dan belakang tanpa perlu tiga file tekstur terpisah. */
-const uvShift = ([x, wdt]) => (shader) => {
-  shader.vertexShader = shader.vertexShader.replace(
-    '#include <uv_vertex>',
-    `#include <uv_vertex>\nvUv.x = ${x} + vUv.x * ${wdt};`
-  );
+/* Potong satu gambar sampul penuh menjadi tiga sisi dengan menyalin tekstur
+   lalu mengatur offset & repeat-nya — tanpa menyentuh shader, sehingga potongan
+   depan · punggung · belakang selalu setia pada gambar yang diunggah admin. */
+const sliceTexture = (texture, [x, wdt]) => {
+  if (!texture) return texture;
+  const sliced = texture.clone();
+  sliced.wrapS = THREE.ClampToEdgeWrapping;
+  sliced.wrapT = THREE.ClampToEdgeWrapping;
+  sliced.offset.set(x, 0);
+  sliced.repeat.set(wdt, 1);
+  sliced.colorSpace = THREE.SRGBColorSpace;
+  sliced.anisotropy = 8;
+  sliced.needsUpdate = true;
+  return sliced;
 };
 
 function useImageTexture(url) {
@@ -204,19 +213,42 @@ const Book = ({ cover, coverType, split, author }) => {
   const targetTilt = useRef(0.05);
 
   const w = 2.0;
-  const h = 3.06;
   const board = 0.05; // tebal papan sampul
-  const depth = 0.30; // tebal total buku ~200 halaman
-  const spineWidth = 0.04;
+
+  // Rasio gambar dipakai agar potongan sampul pada model persis mengikuti
+  // gambar penuh yang diunggah admin, bukan perkiraan tetap.
+  const image = coverTexture?.image;
+  const imgAspect = image && image.width && image.height ? image.width / image.height : 1.6;
+  // Sampul penuh (panorama) jauh lebih lebar daripada satu halaman buku.
+  const panorama = imgAspect > 1.1;
+
+  // Belakang · punggung · depan dibagi simetris dari satu gambar sampul penuh
+  // (kiri ke kanan), sehingga desain cover tidak terpotong atau melar.
+  const spineRatio = panorama ? (split?.spine ?? 0.05) : 0.05;
+  const panelRatio = (1 - spineRatio) / 2;
+  const pageAspect = panorama ? panelRatio * imgAspect : imgAspect;
+  const h = w / (pageAspect || 0.67);
+  const depth = panorama ? (w * spineRatio) / panelRatio : 0.30; // tebal total buku
+  // Punggung buku: potongan tengah panorama punya lebar relatif spineRatio
+  // terhadap total (2 panel + punggung), jadi lebarnya diturunkan dari itu
+  // bukan angka tetap — supaya teks punggung tidak melar.
+  const spineWidth = panorama ? depth : 0.04;
   const pagesWidth = w - spineWidth;
+  // Blok kertas harus berada DI ANTARA papan sampul, bukan menembusnya.
+  const blockDepth = Math.max(0.04, depth - 0.02);
 
   // UV range untuk masing-masing sisi dari satu gambar sampul penuh
   // (kiri ke kanan: belakang · punggung · depan)
-  const backRatio = split?.back ?? 0.42;
-  const spineRatio = 0.05;
-  const UV_BACK = [0, backRatio];
-  const UV_SPINE = [backRatio, backRatio + spineRatio];
-  const UV_FRONT = [backRatio + spineRatio, 1.0];
+  const UV_BACK = [0, panelRatio];
+  const UV_SPINE = [panelRatio, panelRatio + spineRatio];
+  const UV_FRONT = panorama ? [panelRatio + spineRatio, 1.0] : [0, 1];
+  const [frontU, frontW] = UV_FRONT;
+  const [backU, backW] = UV_BACK;
+  const [spineU, spineW] = UV_SPINE;
+
+  const frontTexture = useMemo(() => sliceTexture(coverTexture, [frontU, frontW]), [coverTexture, frontU, frontW]);
+  const backTexture = useMemo(() => sliceTexture(coverTexture, [backU, backW]), [coverTexture, backU, backW]);
+  const spineTexture = useMemo(() => sliceTexture(coverTexture, [spineU, spineW]), [coverTexture, spineU, spineW]);
 
   const pageCenterX = spineWidth / 2 + pagesWidth / 2;
 
@@ -270,70 +302,79 @@ const Book = ({ cover, coverType, split, author }) => {
       onPointerLeave={endDrag}
       onPointerCancel={endDrag}
     >
-      {/* Blok kertas: sedikit lebih kecil dari sampul (seperti buku jilid lem). */}
-      <mesh position={[pageCenterX, 0, -0.01]}>
-        <boxGeometry args={[pagesWidth + 0.015, h - 0.07, depth]} />
-        <meshStandardMaterial color={PAPER_SIDE} roughness={0.95} />
-      </mesh>
-
-      {/* Papan sampul depan & belakang (kertas greyboard di bawah cover). */}
-      <mesh position={[pageCenterX, 0, depth / 2 + board / 2]}>
-        <boxGeometry args={[w, h, board]} />
-        <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
-      </mesh>
-      <mesh position={[pageCenterX, 0, -depth / 2 - board / 2]}>
-        <boxGeometry args={[w, h, board]} />
-        <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
-      </mesh>
-
-      {/* Sampul depan — potongan kanan dari gambar sampul penuh. */}
-      <mesh position={[pageCenterX, 0, depth / 2 + board + 0.002]}>
-        <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={coverTexture} onBeforeCompile={uvShift(UV_FRONT)} roughness={0.6} metalness={0.02} />
-      </mesh>
-
-      {/* Sampul belakang — potongan kiri dari gambar sampul penuh. */}
-      <mesh position={[pageCenterX, 0, -depth / 2 - board - 0.002]} rotation={[0, Math.PI, 0]}>
-        <boxGeometry args={[w, h, 0.04]} />
-        <meshStandardMaterial map={coverTexture} onBeforeCompile={uvShift(UV_BACK)} roughness={0.6} metalness={0.02} />
-      </mesh>
-
-      {/* Tulang buku di sisi kiri — potongan tengah dari gambar sampul penuh,
-         menyatu dengan sampul depan dan belakang. */}
-      <mesh position={[pageCenterX - pagesWidth / 2 - spineWidth / 2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[depth, h, spineWidth]} />
-        <meshStandardMaterial map={coverTexture} onBeforeCompile={uvShift(UV_SPINE)} roughness={0.6} metalness={0.02} />
-      </mesh>
-
-      {/* Tepi atas & bawah blok halaman. */}
-      <mesh position={[pageCenterX, h / 2 - 0.02, -0.01]}>
-        <boxGeometry args={[pagesWidth + 0.01, 0.03, depth - 0.006]} />
-        <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
-      </mesh>
-      <mesh position={[pageCenterX, -h / 2 + 0.02, -0.01]}>
-        <boxGeometry args={[pagesWidth + 0.01, 0.03, depth - 0.006]} />
-        <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
-      </mesh>
-
-      {/* Tepi kanan halaman (fore-edge). */}
-      <mesh position={[pageCenterX + pagesWidth / 2 + 0.008, 0, -0.01]}>
-        <boxGeometry args={[0.016, h - 0.07, depth]} />
-        <meshStandardMaterial color={PAPER_EDGE} roughness={0.85} />
-      </mesh>
-      {/* Garis lembaran agar terlihat seperti tumpukan kertas. */}
-      {[-1, 1].map((side) => (
-        <mesh key={side} position={[pageCenterX + pagesWidth / 2 + 0.011, side * (h / 2 - 0.1), -0.01]}>
-          <boxGeometry args={[0.016, 0.02, depth - 0.01]} />
-          <meshStandardMaterial color={PAPER_GRAIN} roughness={0.9} />
+      {/* Geser seluruh buku agar pusatnya tepat di tengah canvas. */}
+      <group position={[-pageCenterX, 0, 0]}>
+        {/* Blok kertas: berada di antara papan sampul agar tepinya rata. */}
+        <mesh position={[pageCenterX, 0, 0]}>
+          <boxGeometry args={[pagesWidth + 0.015, h - 0.07, blockDepth]} />
+          <meshStandardMaterial color={PAPER_SIDE} roughness={0.95} />
         </mesh>
-      ))}
+
+        {/* Papan sampul depan & belakang (kertas greyboard di bawah cover). */}
+        <mesh position={[pageCenterX, 0, depth / 2 + board / 2]}>
+          <boxGeometry args={[w, h, board]} />
+          <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
+        </mesh>
+        <mesh position={[pageCenterX, 0, -depth / 2 - board / 2]}>
+          <boxGeometry args={[w, h, board]} />
+          <meshStandardMaterial color={PAPER_GRAIN} roughness={0.8} />
+        </mesh>
+
+        {/* Sampul depan — potongan kanan dari gambar sampul penuh. */}
+        <mesh position={[pageCenterX, 0, depth / 2 + board + 0.002]}>
+          <boxGeometry args={[w, h, 0.04]} />
+          <meshStandardMaterial map={frontTexture} roughness={0.6} metalness={0.02} />
+        </mesh>
+
+        {/* Sampul belakang — potongan kiri dari gambar sampul penuh. Bila gambar
+           hanya sampul depan, pakai kertas agar tidak menampilkan potongan salah. */}
+        <mesh position={[pageCenterX, 0, -depth / 2 - board - 0.002]} rotation={[0, Math.PI, 0]}>
+          <boxGeometry args={[w, h, 0.04]} />
+          {panorama
+            ? <meshStandardMaterial map={backTexture} roughness={0.6} metalness={0.02} />
+            : <meshStandardMaterial color={PAPER_SIDE} roughness={0.8} />}
+        </mesh>
+
+        {/* Tulang buku di sisi kiri — potongan tengah dari gambar sampul penuh,
+           menyatu dengan sampul depan dan belakang. Lebar punggung = spineWidth,
+           tebal (Z) mengikuti ketebalan buku. */}
+        <mesh position={[pageCenterX - pagesWidth / 2 - 0.002, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+          <boxGeometry args={[depth, h, spineWidth]} />
+          {panorama
+            ? <meshStandardMaterial map={spineTexture} roughness={0.6} metalness={0.02} />
+            : <meshStandardMaterial color={PAPER_SIDE} roughness={0.8} />}
+        </mesh>
+
+        {/* Tepi atas & bawah blok halaman. */}
+        <mesh position={[pageCenterX, h / 2 - 0.02, 0]}>
+          <boxGeometry args={[pagesWidth + 0.01, 0.03, blockDepth - 0.01]} />
+          <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
+        </mesh>
+        <mesh position={[pageCenterX, -h / 2 + 0.02, 0]}>
+          <boxGeometry args={[pagesWidth + 0.01, 0.03, blockDepth - 0.01]} />
+          <meshStandardMaterial color={PAPER_EDGE} roughness={0.9} />
+        </mesh>
+
+        {/* Tepi kanan halaman (fore-edge). */}
+        <mesh position={[pageCenterX + pagesWidth / 2 + 0.008, 0, 0]}>
+          <boxGeometry args={[0.016, h - 0.07, blockDepth]} />
+          <meshStandardMaterial color={PAPER_EDGE} roughness={0.85} />
+        </mesh>
+        {/* Garis lembaran agar terlihat seperti tumpukan kertas. */}
+        {[-1, 1].map((side) => (
+          <mesh key={side} position={[pageCenterX + pagesWidth / 2 + 0.011, side * (h / 2 - 0.1), 0]}>
+            <boxGeometry args={[0.016, 0.02, blockDepth - 0.01]} />
+            <meshStandardMaterial color={PAPER_GRAIN} roughness={0.9} />
+          </mesh>
+        ))}
+      </group>
     </group>
   );
 };
 
 /* Canvas dipakai ulang untuk hero dan seluruh kartu koleksi, sehingga setiap
    novel yang diterbitkan admin tampil dengan model buku 3D yang sama. */
-export const BookModel = ({ cover, coverType = 'front', split = { back: 0.42, front: 0.58 }, author = '', zoom = 5.1, interactive = true }) => (
+export const BookModel = ({ cover, coverType = 'front', split = { back: 0.475, front: 0.475, spine: 0.05 }, author = '', zoom = 6.0, interactive = true }) => (
   <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
     <PerspectiveCamera makeDefault position={[0, 0.1, zoom]} fov={40} />
     <ambientLight intensity={1.1} />
@@ -342,7 +383,7 @@ export const BookModel = ({ cover, coverType = 'front', split = { back: 0.42, fr
     <Suspense fallback={null}>
       <Book key={`${cover}|${coverType}`} cover={cover} coverType={coverType} split={split} author={author} />
     </Suspense>
-    <OrbitControls enablePan={false} enableZoom={interactive} minDistance={3.2} maxDistance={8} />
+    <OrbitControls enablePan={false} enableZoom={interactive} minDistance={4} maxDistance={9} />
   </Canvas>
 );
 
@@ -388,7 +429,7 @@ const BrandHeader = () => {
 const NovelCard = ({ novel, onOpen }) => (
   <button type="button" className="novel-card" onClick={() => onOpen(novel.content_id)}>
     <span className="novel-card-stage" aria-hidden="true">
-      <BookModel {...showcaseModelOf(novel)} zoom={6.4} interactive={false} />
+      <BookModel {...showcaseModelOf(novel)} zoom={7.2} interactive={false} />
     </span>
     <span>{novel.title}</span>
     {novel.metadata?.author?.trim() && <small>oleh {novel.metadata.author.trim()}</small>}
