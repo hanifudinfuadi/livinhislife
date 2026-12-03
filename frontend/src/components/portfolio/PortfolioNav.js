@@ -12,7 +12,6 @@ const PortfolioNav = () => {
   // sendiri; Contact tetap anchor di beranda showcase.
   const navLinks = [
     { text: 'Fragments', to: '/fragments' },
-    { text: 'Journal', to: '/journal' },
     { text: 'Contact', to: '/portfolio#contact', section: 'contact' }
   ];
 

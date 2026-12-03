@@ -3,8 +3,6 @@ import "./App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Novel3DShowcase, { NovelRoute } from "./components/portfolio/Novel3DShowcase";
 import WorkDetail from "./components/portfolio/WorkDetail";
-import JournalIndex from "./components/portfolio/JournalIndex";
-import JournalArticle from "./components/portfolio/JournalArticle";
 import FragmentsIndex from "./components/portfolio/FragmentsIndex";
 import Login from "./components/Login";
 import ResetPassword from "./components/ResetPassword";
@@ -47,10 +45,6 @@ function AppRouter() {
           Kartu di beranda mengarah ke sini lewat /fragments/:contentId. */}
       <Route path="/fragments" element={<FragmentsIndex />} />
       <Route path="/fragments/:contentId" element={<WorkDetail />} />
-
-      {/* Journal punya alamat sendiri agar bisa dibagikan dan di-bookmark. */}
-      <Route path="/journal" element={<JournalIndex />} />
-      <Route path="/journal/:articleKey" element={<JournalArticle />} />
 
       <Route path="/login" element={<Login />} />
       <Route path="/reset-password" element={<ResetPassword />} />
