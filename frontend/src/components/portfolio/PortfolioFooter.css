@@ -2,7 +2,7 @@
 .footer-container{margin:0 auto;max-width:1400px}
 .footer-content{align-items:center;border-bottom:1px solid #e5e5e5;display:flex;justify-content:space-between;margin-bottom:40px;padding-bottom:60px;gap:40px;flex-wrap:wrap}
 .footer-brand-section{max-width:400px}
-.footer-logo{color:#1a1a1a;font-family:Georgia,serif;font-size:32px;font-weight:600;letter-spacing:1px;margin:0 0 16px}
+.footer-logo{color:#1a1a1a;font-family:Georgia,serif;font-size:36px;font-weight:700;letter-spacing:1.2px;margin:0 0 16px}
 .footer-tagline{color:#555;font-size:16px;line-height:1.7;margin:0}
 .footer-socials{display:flex;flex-direction:column;gap:16px;min-width:260px}
 .footer-socials-label{color:#999;font-size:13px;letter-spacing:1px;text-transform:uppercase;margin:0}
@@ -16,4 +16,4 @@
 .footer-bottom{align-items:center;display:flex;justify-content:center}
 .footer-copyright{color:#999;font-size:14px;margin:0;text-align:center}
 @media (max-width:968px){.footer-content{flex-direction:column;gap:40px;text-align:center}.footer-brand-section{max-width:100%}.footer-socials{align-items:center}.footer-social-links{align-items:center}}
-@media (max-width:640px){.portfolio-footer{padding:60px 24px 32px}.footer-logo{font-size:24px}.footer-tagline{font-size:14px}.back-to-top{font-size:13px;padding:12px 28px}.footer-social-text{font-size:14px}}
+@media (max-width:640px){.portfolio-footer{padding:60px 24px 32px}.footer-logo{font-size:28px}.footer-tagline{font-size:14px}.back-to-top{font-size:13px;padding:12px 28px}.footer-social-text{font-size:14px}}
