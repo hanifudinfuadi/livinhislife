@@ -16,6 +16,7 @@ from typing import Optional, List, Dict
 from routes.auth import get_current_user
 from routes import llm
 from skills import novelist_skill, registered_skills
+from skills import load_skill as _load_skill
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -620,6 +621,292 @@ async def assist_writing(
         "editorial_notes": parsed["editorial_notes"],
         "alternatives": parsed["alternatives"],
         "assessment": parsed["assessment"],
+        "suggested_title": parsed["suggested_title"],
+        "message": assistant_msg,
+        "model": llm.provider_label(),
+    }
+
+# ==============================================================================
+# Asisten Desain Digital (DESIGN AI)
+# ==============================================================================
+
+DESIGN_SESSION_TITLE_FALLBACK = "Desain tanpa judul"
+
+
+class DesignAssistRequest(BaseModel):
+    """Permintaan bantuan pembuatan desain digital via AI."""
+
+    brief: str = ""
+    kind: str = Field(
+        default="logo",
+        pattern="^(logo|poster|banner|social|identity|ui|mockup|custom)$",
+    )
+    palette: Optional[List[str]] = []
+    style: Optional[str] = ""
+    dimensions: Optional[str] = ""
+    history: Optional[List[Dict]] = []
+    session_id: Optional[str] = None
+
+
+class DesignSessionUpdate(BaseModel):
+    title: Optional[str] = None
+    messages: Optional[List[Dict]] = None
+
+
+def _design_sessions(request: Request):
+    return request.app.state.get_db().design_sessions
+
+
+def _design_system_prompt(kind: str) -> str:
+    """Compose DESIGN AI skill guidance for the requested design kind."""
+    guidance = _load_skill("design-assistant") or ""
+    if not guidance:
+        import logging
+
+        logging.warning("DESIGN AI skill file not found, using fallback guidance")
+        guidance = (
+            "Anda adalah DESIGN AI, asisten desain digital. Bantu buat konsep, palet, "
+            "tipografi, dan SVG yang bisa langsung dirender di browser."
+        )
+    kind_label = {
+        "logo": "Logo / identitas simbol",
+        "poster": "Poster / karya cetak",
+        "banner": "Banner iklan / header web",
+        "social": "Konten media sosial (feed, story, thumbnail)",
+        "identity": "Identitas merek (palet, font, aturan)",
+        "ui": "Elemen antarmuka (tombol, kartu, ikon)",
+        "mockup": "Mockup / presentasi visual",
+        "custom": "Desain bebas sesuai brief",
+    }.get(kind, kind)
+    return f"""{guidance}
+
+## JENIS DESAIN DIMINTA
+{kind_label}
+
+## KONTRAK KELUARAN MESIN (WAJIB)
+
+Setiap balasan HARUS diakhiri dengan tepat satu blok JSON di dalam fenced code
+block ```json ... ``` dengan bentuk:
+
+{{
+  "reply": "penjelasan konsep desain dalam bahasa Indonesia",
+  "design": {{
+    "title": "nama desain",
+    "category": "{kind}",
+    "svg": "kode SVG lengkap yang siap dirender, atau string kosong bila tidak relevan",
+    "colors": ["#hex1", "#hex2"],
+    "fonts": ["nama font"],
+    "dimensions": "mis. 1080x1080",
+    "notes": ["catatan eksekusi"]
+  }},
+  "alternatives": ["variasi konsep lain bila bernilai"],
+  "suggested_title": "judul singkat desain"
+}}
+
+Aturan blok JSON:
+- `svg` harus valid XML, punya viewBox, tanpa script/eksternal resource.
+- Bila brief cukup jelas, SELALU sertakan SVG yang bisa langsung dirender.
+- Warna selalu hex 6 digit.
+- Jangan pernah menulis JSON di luar fenced code block terakhir."""
+
+
+def _parse_design_output(raw: str) -> Dict:
+    """Ekstrak blok JSON desain dari balasan model; fallback ke teks polos."""
+    result: Dict = {
+        "reply": (raw or "").strip(),
+        "design": {},
+        "alternatives": [],
+        "suggested_title": "",
+    }
+    if not raw:
+        return result
+
+    data = None
+    for candidate in reversed(_json_objects(raw)):
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and ("reply" in parsed or "design" in parsed):
+            data = parsed
+            break
+    if data is None:
+        return result
+
+    prose = raw.split("```")[0].strip()
+    result["reply"] = (data.get("reply") or "").strip() or prose or result["reply"]
+    if isinstance(data.get("design"), dict):
+        design = data["design"]
+        result["design"] = {
+            "title": (design.get("title") or "").strip(),
+            "category": (design.get("category") or "").strip(),
+            "svg": (design.get("svg") or "").strip(),
+            "colors": [c for c in (design.get("colors") or []) if str(c).strip()],
+            "fonts": [f for f in (design.get("fonts") or []) if str(f).strip()],
+            "dimensions": (design.get("dimensions") or "").strip(),
+            "notes": [n for n in (design.get("notes") or []) if str(n).strip()],
+        }
+    if isinstance(data.get("alternatives"), list):
+        result["alternatives"] = [
+            str(a).strip() for a in data["alternatives"] if str(a).strip()
+        ]
+    result["suggested_title"] = (data.get("suggested_title") or "").strip()
+    return result
+
+
+def _design_public(doc: Dict) -> Dict:
+    return {
+        "session_id": doc.get("session_id"),
+        "title": doc.get("title") or DESIGN_SESSION_TITLE_FALLBACK,
+        "messages": doc.get("messages") or [],
+        "updated_at": doc.get("updated_at"),
+        "created_at": doc.get("created_at"),
+    }
+
+
+def _design_prompt(req: DesignAssistRequest) -> str:
+    parts = [f"JENIS DESAIN: {req.kind}"]
+    if req.brief.strip():
+        parts.append(f"BRIEF:\n\"\"\"\n{req.brief.strip()}\n\"\"\"")
+    if req.style.strip():
+        parts.append(f"GAYA: {req.style.strip()}")
+    if req.dimensions and req.dimensions.strip():
+        parts.append(f"DIMENSI: {req.dimensions.strip()}")
+    if req.palette:
+        parts.append(f"PALET WARNA DIPILIH: {', '.join(req.palette)}")
+    parts.append(
+        "Berdasarkan data di atas, buat desain lengkap sesuai kontrak keluaran. "
+        "Sertakan SVG yang siap dirender bila relevan."
+    )
+    return "\n\n".join(parts)
+
+
+@router.get("/design/sessions")
+async def list_design_sessions(request: Request, user=Depends(get_current_user)):
+    """Daftar sesi desain milik admin yang sedang login."""
+    owner = _password_subject(user)
+    docs = await _design_sessions(request).find(
+        {"owner": owner}, {"_id": 0, "messages": 0}
+    ).sort("updated_at", -1).to_list(50)
+    return [
+        {
+            "session_id": d.get("session_id"),
+            "title": d.get("title") or DESIGN_SESSION_TITLE_FALLBACK,
+            "updated_at": d.get("updated_at"),
+            "preview": ((d.get("messages") or [{}])[-1].get("content") or "")[:160],
+        }
+        for d in docs
+    ]
+
+
+@router.get("/design/sessions/{session_id}")
+async def get_design_session(request: Request, session_id: str, user=Depends(get_current_user)):
+    owner = _password_subject(user)
+    doc = await _design_sessions(request).find_one(
+        {"session_id": session_id, "owner": owner}, {"_id": 0}
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Sesi desain tidak ditemukan")
+    return _design_public(doc)
+
+
+@router.delete("/design/sessions/{session_id}")
+async def delete_design_session(request: Request, session_id: str, user=Depends(get_current_user)):
+    owner = _password_subject(user)
+    await _design_sessions(request).delete_one({"session_id": session_id, "owner": owner})
+    return {"deleted": True}
+
+
+@router.post("/design/assist")
+async def design_assist(
+    request: Request, payload: DesignAssistRequest, user=Depends(get_current_user)
+):
+    """DESIGN AI: buat konsep, palet, tipografi, dan SVG desain digital."""
+    _require_ai()
+
+    owner = _password_subject(user)
+    sid = (payload.session_id or "").strip() or uuid.uuid4().hex
+    doc = await _design_sessions(request).find_one(
+        {"session_id": sid, "owner": owner}, {"_id": 0}
+    )
+    if not doc:
+        doc = {
+            "session_id": sid,
+            "owner": owner,
+            "title": DESIGN_SESSION_TITLE_FALLBACK,
+            "messages": [],
+            "created_at": _now(),
+            "updated_at": _now(),
+        }
+        await _design_sessions(request).insert_one(dict(doc))
+
+    history = (payload.history or doc.get("messages") or [])[-MAX_HISTORY_MESSAGES:]
+    messages: List[Dict] = [{"role": "system", "content": _design_system_prompt(payload.kind)}]
+    messages += [
+        {"role": m["role"], "content": m.get("content", "")}
+        for m in history
+        if m.get("role") in {"user", "assistant"}
+    ]
+    messages.append({"role": "user", "content": _design_prompt(payload)})
+
+    try:
+        raw = await llm.complete(None, messages)
+    except llm.LLMNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except llm.LLMError as exc:
+        retry_after = llm.retry_after_seconds()
+        headers = {"Retry-After": str(retry_after)} if retry_after else None
+        raise HTTPException(
+            status_code=429,
+            detail=f"Model gagal merespons: {exc}",
+            headers=headers,
+        ) from exc
+
+    parsed = _parse_design_output(raw)
+    design = parsed["design"]
+
+    now = _now()
+    user_msg = {
+        "role": "user",
+        "content": payload.brief or f"Desain {payload.kind}",
+        "kind": payload.kind,
+        "at": now,
+    }
+    assistant_msg = {
+        "role": "assistant",
+        "content": parsed["reply"],
+        "design": design,
+        "alternatives": parsed["alternatives"],
+        "at": _now(),
+    }
+
+    new_messages = (history + [user_msg, assistant_msg])[-MAX_HISTORY_MESSAGES:]
+    title = doc.get("title") or DESIGN_SESSION_TITLE_FALLBACK
+    if title == DESIGN_SESSION_TITLE_FALLBACK:
+        first_line = next(
+            (ln.strip() for ln in (payload.brief or "").splitlines() if ln.strip()), ""
+        )
+        title = (parsed["suggested_title"] or first_line)[:120] or DESIGN_SESSION_TITLE_FALLBACK
+
+    await _design_sessions(request).update_one(
+        {"session_id": sid, "owner": owner},
+        {
+            "$set": {
+                "title": title,
+                "messages": new_messages,
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+
+    return {
+        "session_id": sid,
+        "title": title,
+        "reply": parsed["reply"],
+        "design": design,
+        "alternatives": parsed["alternatives"],
         "suggested_title": parsed["suggested_title"],
         "message": assistant_msg,
         "model": llm.provider_label(),

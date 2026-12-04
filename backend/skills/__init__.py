@@ -25,6 +25,7 @@ def skill_version(guidance: str) -> str:
 
 
 NOVELIST_SKILL_SLUG = "novelist-ai"
+DESIGN_SKILL_SLUG = "design-assistant"
 
 
 def novelist_skill() -> str:
@@ -42,10 +43,20 @@ def novelist_skill() -> str:
     return guidance
 
 
+def novelist_skill() -> str:
+    return load_skill(NOVELIST_SKILL_SLUG) or ""
+
+
+def design_skill() -> str:
+    """Load and return the DESIGN AI guidance."""
+    return load_skill(DESIGN_SKILL_SLUG) or ""
+
+
 def registered_skills() -> Dict[str, str]:
     """Daftar skill yang tersedia beserta versinya (untuk endpoint/health)."""
     skills = {
-        "novelist-ai": skill_version(load_skill("novelist-ai"))
+        "novelist-ai": skill_version(load_skill("novelist-ai")),
+        "design-assistant": skill_version(load_skill("design-assistant")),
     }
     # Add other discovered skills
     for path in SKILLS_DIR.glob("*.md"):
