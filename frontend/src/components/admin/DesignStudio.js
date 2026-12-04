@@ -35,84 +35,81 @@ const sanitizeSvg = (svg) => {
   return out;
 };
 
-/* Ekstrak elemen teks dari SVG untuk diedit */
-const extractTextElements = (svg) => {
+/* Ekstrak elemen SVG untuk layer panel */
+const extractLayers = (svg) => {
   if (!svg) return [];
   const parser = new DOMParser();
   const doc = parser.parseFromString(svg, 'image/svg+xml');
-  const texts = [];
-  doc.querySelectorAll('text, tspan').forEach((el, idx) => {
-    const text = el.textContent?.trim();
-    if (text) {
-      texts.push({
-        id: `text-${idx}`,
-        content: text,
-        x: el.getAttribute('x'),
-        y: el.getAttribute('y'),
-        fontSize: el.getAttribute('font-size') || el.style.fontSize,
-        fontFamily: el.getAttribute('font-family') || el.style.fontFamily,
-        fill: el.getAttribute('fill') || el.style.fill,
-        fontWeight: el.getAttribute('font-weight') || el.style.fontWeight,
-        textAnchor: el.getAttribute('text-anchor') || el.style.textAnchor,
-        element: el,
+  const layers = [];
+  let layerId = 0;
+  
+  const processNode = (node, parentId = null, depth = 0) => {
+    if (node.nodeType === 1) { // Element node
+      const tagName = node.tagName.toLowerCase();
+      const isVisible = node.style.display !== 'none' && node.getAttribute('visibility') !== 'hidden';
+      const opacity = node.getAttribute('opacity') || node.style.opacity || 1;
+      
+      // Skip invisible/empty groups
+      if (tagName === 'g' && node.children.length === 0) return;
+      
+      const layer = {
+        id: `layer-${layerId++}`,
+        name: node.getAttribute('id') || node.getAttribute('class') || tagName,
+        tagName,
+        type: getLayerType(tagName, node),
+        visible: isVisible,
+        locked: false,
+        opacity: parseFloat(opacity),
+        transform: node.getAttribute('transform') || '',
+        fill: node.getAttribute('fill') || node.style.fill || 'none',
+        stroke: node.getAttribute('stroke') || node.style.stroke || 'none',
+        strokeWidth: node.getAttribute('stroke-width') || node.style.strokeWidth || '',
+        fontSize: node.getAttribute('font-size') || node.style.fontSize || '',
+        fontFamily: node.getAttribute('font-family') || node.style.fontFamily || '',
+        fontWeight: node.getAttribute('font-weight') || node.style.fontWeight || '',
+        textContent: (tagName === 'text' || tagName === 'tspan') ? node.textContent?.trim() : '',
+        children: [],
+        node, // Keep reference for direct manipulation
+      };
+      
+      // Process children
+      Array.from(node.children).forEach(child => {
+        const childLayer = processNode(child, layer.id, depth + 1);
+        if (childLayer) layer.children.push(childLayer);
       });
+      
+      if (parentId) {
+        // Will be added to parent's children
+        return layer;
+      }
+      layers.push(layer);
     }
+    return null;
+  };
+  
+  Array.from(doc.documentElement.children).forEach(child => {
+    const layer = processNode(child);
+    if (layer) layers.push(layer);
   });
-  return texts;
+  
+  return layers;
 };
 
-/* Ekstrak warna dari SVG */
-const extractColors = (svg) => {
-  if (!svg) return [];
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(svg, 'image/svg+xml');
-  const colors = new Set();
-  doc.querySelectorAll('*').forEach((el) => {
-    ['fill', 'stroke', 'stop-color'].forEach((attr) => {
-      const val = el.getAttribute(attr) || el.style[attr];
-      if (val && val !== 'none' && val !== 'transparent') {
-        colors.add(val);
-      }
-    });
-  });
-  return Array.from(colors);
-};
-
-/* Terapkan perubahan ke SVG */
-const applySvgEdits = (originalSvg, edits) => {
-  if (!originalSvg) return originalSvg;
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(originalSvg, 'image/svg+xml');
-  
-  // Edit teks
-  if (edits.texts) {
-    doc.querySelectorAll('text, tspan').forEach((el, idx) => {
-      const edit = edits.texts[idx];
-      if (edit) {
-        if (edit.content !== undefined) el.textContent = edit.content;
-        if (edit.fontSize) el.setAttribute('font-size', edit.fontSize);
-        if (edit.fontFamily) el.setAttribute('font-family', edit.fontFamily);
-        if (edit.fill) el.setAttribute('fill', edit.fill);
-        if (edit.fontWeight) el.setAttribute('font-weight', edit.fontWeight);
-        if (edit.textAnchor) el.setAttribute('text-anchor', edit.textAnchor);
-      }
-    });
-  }
-  
-  // Edit warna
-  if (edits.colorMap) {
-    doc.querySelectorAll('*').forEach((el) => {
-      ['fill', 'stroke', 'stop-color'].forEach((attr) => {
-        const current = el.getAttribute(attr) || el.style[attr];
-        if (current && edits.colorMap[current]) {
-          el.setAttribute(attr, edits.colorMap[current]);
-        }
-      });
-    });
-  }
-  
-  const serializer = new XMLSerializer();
-  return serializer.serializeToString(doc.documentElement);
+const getLayerType = (tagName, node) => {
+  if (tagName === 'text') return 'text';
+  if (tagName === 'path') return 'path';
+  if (tagName === 'rect') return 'shape';
+  if (tagName === 'circle') return 'shape';
+  if (tagName === 'ellipse') return 'shape';
+  if (tagName === 'polygon') return 'shape';
+  if (tagName === 'line') return 'line';
+  if (tagName === 'polyline') return 'line';
+  if (tagName === 'g') return 'group';
+  if (tagName === 'image') return 'image';
+  if (tagName === 'defs') return 'defs';
+  if (tagName === 'linearGradient' || tagName === 'radialGradient') return 'gradient';
+  if (tagName === 'stop') return 'gradient-stop';
+  return 'element';
 };
 
 const FONT_OPTIONS = [
@@ -130,219 +127,849 @@ const FONT_OPTIONS = [
   { value: '"Lora", serif', label: 'Lora' },
 ];
 
-const DesignEditor = ({ design, onSave, onClose, originalSvg }) => {
-  const [textEdits, setTextEdits] = useState([]);
-  const [colorMap, setColorMap] = useState({});
-  const [previewSvg, setPreviewSvg] = useState(originalSvg);
-  const [activeTab, setActiveTab] = useState('colors'); // 'colors' | 'typography' | 'text'
+// Tool definitions
+const TOOLS = [
+  { id: 'move', icon: '⌘', label: 'Move Tool (V)', shortcut: 'V', cursor: 'move' },
+  { id: 'select', icon: '□', label: 'Rectangular Marquee (M)', shortcut: 'M', cursor: 'crosshair' },
+  { id: 'lasso', icon: '⟋', label: 'Lasso Tool (L)', shortcut: 'L', cursor: 'crosshair' },
+  { id: 'magicwand', icon: '✦', label: 'Magic Wand (W)', shortcut: 'W', cursor: 'crosshair' },
+  { id: 'crop', icon: '⤢', label: 'Crop Tool (C)', shortcut: 'C', cursor: 'crosshair' },
+  { id: 'eyedropper', icon: '💧', label: 'Eyedropper (I)', shortcut: 'I', cursor: 'crosshair' },
+  { id: 'brush', icon: '✎', label: 'Brush Tool (B)', shortcut: 'B', cursor: 'crosshair' },
+  { id: 'eraser', icon: '🧽', label: 'Eraser (E)', shortcut: 'E', cursor: 'cell' },
+  { id: 'text', icon: 'T', label: 'Type Tool (T)', shortcut: 'T', cursor: 'text' },
+  { id: 'shape', icon: '○', label: 'Shape Tool (U)', shortcut: 'U', cursor: 'crosshair' },
+  { id: 'pen', icon: '✒', label: 'Pen Tool (P)', shortcut: 'P', cursor: 'crosshair' },
+  { id: 'hand', icon: '☜', label: 'Hand Tool (H)', shortcut: 'H', cursor: 'grab' },
+  { id: 'zoom', icon: '🔍', label: 'Zoom Tool (Z)', shortcut: 'Z', cursor: 'zoom-in' },
+];
 
+// Panel definitions
+const PANELS = [
+  { id: 'layers', icon: '☰', label: 'Layers', defaultOpen: true },
+  { id: 'properties', icon: '⚙', label: 'Properties', defaultOpen: true },
+  { id: 'color', icon: '🎨', label: 'Color', defaultOpen: false },
+  { id: 'swatches', icon: '■', label: 'Swatches', defaultOpen: false },
+  { id: 'styles', icon: '✨', label: 'Styles', defaultOpen: false },
+  { id: 'history', icon: '↺', label: 'History', defaultOpen: false },
+  { id: 'libraries', icon: '📚', label: 'Libraries', defaultOpen: false },
+];
+
+const DesignWorkspace = ({ design, onSave, onClose, originalSvg }) => {
+  const [layers, setLayers] = useState([]);
+  const [selectedLayerIds, setSelectedLayerIds] = useState([]);
+  const [activeTool, setActiveTool] = useState('move');
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [panels, setPanels] = useState(PANELS.map(p => ({ ...p, open: p.defaultOpen })));
+  const [colorFill, setColorFill] = useState('#000000');
+  const [colorStroke, setColorStroke] = useState('#ffffff00');
+  const [history, setHistory] = useState([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [showGrid, setShowGrid] = useState(false);
+  const [showRulers, setShowRulers] = useState(false);
+  const [activeMenu, setActiveMenu] = useState(null);
+  const [optionBar, setOptionBar] = useState({});
+  
+  const canvasRef = useRef(null);
+  const svgRef = useRef(null);
+  const containerRef = useRef(null);
+
+  // Initialize layers from SVG
   useEffect(() => {
     if (design?.svg) {
-      const texts = extractTextElements(design.svg);
-      const colors = extractColors(design.svg);
-      setTextEdits(texts.map(t => ({ ...t })));
-      const initialColorMap = {};
-      colors.forEach(c => { initialColorMap[c] = c; });
-      setColorMap(initialColorMap);
-      setPreviewSvg(design.svg);
+      const extractedLayers = extractLayers(design.svg);
+      setLayers(extractedLayers);
+      if (extractedLayers.length > 0) {
+        setSelectedLayerIds([extractedLayers[0].id]);
+      }
+      // Initialize history
+      setHistory([design.svg]);
+      setHistoryIndex(0);
     }
   }, [design]);
 
-  useEffect(() => {
-    if (design?.svg) {
-      const updated = applySvgEdits(design.svg, { texts: textEdits, colorMap });
-      setPreviewSvg(updated);
-    }
-  }, [textEdits, colorMap, design]);
+  // Get selected layer
+  const selectedLayer = layers.find(l => selectedLayerIds.includes(l.id));
+  
+  // Flatten layers for rendering
+  const flattenLayers = (layers) => {
+    const flat = [];
+    const flatten = (ls, depth = 0) => {
+      ls.forEach(l => {
+        flat.push({ ...l, depth });
+        if (l.children.length > 0) flatten(l.children, depth + 1);
+      });
+    };
+    flatten(layers);
+    return flat;
+  };
+  
+  const flatLayers = flattenLayers(layers);
 
-  const handleTextChange = (id, field, value) => {
-    setTextEdits(prev => prev.map(t => t.id === id ? { ...t, [field]: value } : t));
+  // Update layer in SVG
+  const updateLayerInSvg = (layerId, updates) => {
+    setLayers(prev => prev.map(l => {
+      if (l.id === layerId) return { ...l, ...updates };
+      if (l.children.length > 0) return { ...l, children: l.children.map(c => c.id === layerId ? { ...c, ...updates } : c) };
+      return l;
+    }));
   };
 
-  const handleColorChange = (originalColor, newColor) => {
-    setColorMap(prev => ({ ...prev, [originalColor]: newColor }));
+  // Apply all layer changes to SVG
+  const applyLayersToSvg = () => {
+    if (!design?.svg) return originalSvg;
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(design.svg, 'image/svg+xml');
+    
+    const updateNode = (node, layer) => {
+      if (updates.fill !== undefined) node.setAttribute('fill', layer.fill);
+      if (updates.stroke !== undefined) node.setAttribute('stroke', layer.stroke);
+      if (updates.strokeWidth !== undefined) node.setAttribute('stroke-width', layer.strokeWidth);
+      if (updates.opacity !== undefined) node.setAttribute('opacity', layer.opacity);
+      if (updates.transform !== undefined) node.setAttribute('transform', layer.transform);
+      if (updates.fontSize !== undefined) node.setAttribute('font-size', layer.fontSize);
+      if (updates.fontFamily !== undefined) node.setAttribute('font-family', layer.fontFamily);
+      if (updates.fontWeight !== undefined) node.setAttribute('font-weight', layer.fontWeight);
+      if (updates.textContent !== undefined && (layer.tagName === 'text' || layer.tagName === 'tspan')) {
+        node.textContent = layer.textContent;
+      }
+      if (layer.visible === false) node.style.display = 'none';
+      else node.style.display = '';
+      
+      layer.children.forEach(child => {
+        const childNode = Array.from(node.children).find(n => n.tagName.toLowerCase() === child.tagName);
+        if (childNode) updateNode(childNode, child);
+      });
+    };
+    
+    flatLayers.forEach(layer => {
+      const node = Array.from(doc.documentElement.children).find(n => {
+        // Match by id or position
+        return n.getAttribute('id') === layer.id.replace('layer-', '') || 
+               n.getAttribute('class') === layer.id.replace('layer-', '');
+      });
+      if (node) updateNode(node, layer);
+    });
+    
+    const serializer = new XMLSerializer();
+    return serializer.serializeToString(doc.documentElement);
+  };
+
+  // Save to history
+  const saveToHistory = (svg) => {
+    setHistory(prev => {
+      const newHistory = prev.slice(0, historyIndex + 1);
+      newHistory.push(svg);
+      if (newHistory.length > 50) newHistory.shift();
+      return newHistory;
+    });
+    setHistoryIndex(prev => Math.min(prev + 1, 49));
+  };
+
+  // Undo/Redo
+  const undo = () => {
+    if (historyIndex > 0) {
+      const newIndex = historyIndex - 1;
+      setHistoryIndex(newIndex);
+      // Would need to parse SVG back to layers - simplified for now
+    }
+  };
+  
+  const redo = () => {
+    if (historyIndex < history.length - 1) {
+      const newIndex = historyIndex + 1;
+      setHistoryIndex(newIndex);
+    }
+  };
+
+  // Canvas interactions
+  const handleWheel = (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      setZoom(prev => Math.max(0.1, Math.min(5, prev - e.deltaY * 0.001)));
+    } else {
+      setPan(prev => ({ x: prev.x - e.deltaX, y: prev.y - e.deltaY }));
+    }
+  };
+
+  const handleMouseDown = (e) => {
+    if (activeTool === 'hand' || (e.button === 1) || (e.button === 0 && e.altKey)) {
+      // Pan mode
+      const startX = e.clientX - pan.x;
+      const startY = e.clientY - pan.y;
+      const moveHandler = (e) => {
+        setPan({ x: e.clientX - startX, y: e.clientY - startY });
+      };
+      const upHandler = () => {
+        window.removeEventListener('mousemove', moveHandler);
+        window.removeEventListener('mouseup', upHandler);
+      };
+      window.addEventListener('mousemove', moveHandler);
+      window.addEventListener('mouseup', upHandler);
+    }
+  };
+
+  // Tool handlers
+  const handleToolSelect = (toolId) => {
+    setActiveTool(toolId);
+    // Update option bar based on tool
+    setOptionBar(getToolOptions(toolId));
+  };
+
+  const getToolOptions = (toolId) => {
+    const options = {
+      move: { autoSelect: true, showTransform: true, align: 'center' },
+      select: { mode: 'new', feather: 0, antiAlias: true },
+      text: { fontFamily: 'system-ui, sans-serif', fontSize: 16, fontWeight: 'normal', color: '#000000', align: 'left' },
+      shape: { shapeType: 'rect', fill: colorFill, stroke: colorStroke, strokeWidth: 1, radius: 0 },
+      brush: { size: 10, hardness: 50, opacity: 100, flow: 100 },
+      pen: { mode: 'path', curvature: 0 },
+    };
+    return options[toolId] || {};
+  };
+
+  // Layer operations
+  const toggleLayerVisibility = (layerId) => {
+    updateLayerInSvg(layerId, { visible: !selectedLayer?.visible });
+  };
+
+  const toggleLayerLock = (layerId) => {
+    updateLayerInSvg(layerId, { locked: !selectedLayer?.locked });
+  };
+
+  const deleteLayer = (layerId) => {
+    setLayers(prev => prev.filter(l => l.id !== layerId));
+    setSelectedLayerIds(prev => prev.filter(id => id !== layerId));
+  };
+
+  const duplicateLayer = (layerId) => {
+    // Would need deep clone - simplified
+  };
+
+  const addNewLayer = (type = 'group') => {
+    const newLayer = {
+      id: `layer-${Date.now()}`,
+      name: `Layer ${layers.length + 1}`,
+      tagName: 'g',
+      type: 'group',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      children: [],
+    };
+    setLayers(prev => [...prev, newLayer]);
+    setSelectedLayerIds([newLayer.id]);
+  };
+
+  // Panel toggle
+  const togglePanel = (panelId) => {
+    setPanels(prev => prev.map(p => p.id === panelId ? { ...p, open: !p.open } : p));
+  };
+
+  // Reset panels to default
+  const resetWorkspace = () => {
+    setPanels(PANELS.map(p => ({ ...p, open: p.defaultOpen })));
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setShowGrid(false);
+    setShowRulers(false);
+  };
+
+  // Export
+  const exportSvg = () => {
+    const updatedSvg = applyLayersToSvg();
+    const blob = new Blob([updatedSvg], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(design.title || 'desain').replace(/[^\w-]+/g, '-').toLowerCase()}.svg`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleSave = () => {
-    const finalSvg = applySvgEdits(originalSvg, { texts: textEdits, colorMap });
+    const finalSvg = applyLayersToSvg();
     onSave({ ...design, svg: finalSvg });
   };
 
-  const handleReset = () => {
-    if (design?.svg) {
-      const texts = extractTextElements(design.svg);
-      const colors = extractColors(design.svg);
-      setTextEdits(texts.map(t => ({ ...t })));
-      const initialColorMap = {};
-      colors.forEach(c => { initialColorMap[c] = c; });
-      setColorMap(initialColorMap);
-    }
-  };
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      
+      // Tool shortcuts
+      const tool = TOOLS.find(t => t.shortcut.toLowerCase() === e.key.toLowerCase());
+      if (tool && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleToolSelect(tool.id);
+        return;
+      }
+      
+      // Ctrl/Cmd shortcuts
+      if (e.ctrlKey || e.metaKey) {
+        switch (e.key.toLowerCase()) {
+          case 'z':
+            e.preventDefault();
+            if (e.shiftKey) redo(); else undo();
+            break;
+          case 's':
+            e.preventDefault();
+            handleSave();
+            break;
+          case 'g':
+            e.preventDefault();
+            setShowGrid(!showGrid);
+            break;
+          case 'r':
+            e.preventDefault();
+            setShowRulers(!showRulers);
+            break;
+          case '0':
+            e.preventDefault();
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+            break;
+          case '+':
+          case '=':
+            e.preventDefault();
+            setZoom(prev => Math.min(5, prev + 0.25));
+            break;
+          case '-':
+            e.preventDefault();
+            setZoom(prev => Math.max(0.1, prev - 0.25));
+            break;
+        }
+      }
+      
+      // Delete key
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedLayerIds.length > 0) {
+          e.preventDefault();
+          selectedLayerIds.forEach(deleteLayer);
+        }
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeTool, selectedLayerIds, showGrid, showRulers, zoom, historyIndex]);
 
-  const tabButtons = [
-    { id: 'colors', label: '🎨 Warna', count: Object.keys(colorMap).length },
-    { id: 'typography', label: '🔤 Tipografi', count: textEdits.length },
-    { id: 'text', label: '📝 Teks', count: textEdits.length },
+  // Close menus on click outside
+  useEffect(() => {
+    const handleClick = () => setActiveMenu(null);
+    document.addEventListener('click', handleClick);
+    return () => document.removeEventListener('click', handleClick);
+  }, []);
+
+  const menuBar = [
+    {
+      label: 'File',
+      items: [
+        { label: 'New', shortcut: 'Ctrl+N', action: () => onClose() },
+        { label: 'Open...', shortcut: 'Ctrl+O', action: () => {} },
+        { type: 'separator' },
+        { label: 'Save', shortcut: 'Ctrl+S', action: handleSave },
+        { label: 'Save As...', shortcut: 'Ctrl+Shift+S', action: () => {} },
+        { type: 'separator' },
+        { label: 'Export', shortcut: 'Ctrl+E', action: exportSvg },
+        { type: 'separator' },
+        { label: 'Close', shortcut: 'Ctrl+W', action: onClose },
+      ]
+    },
+    {
+      label: 'Edit',
+      items: [
+        { label: 'Undo', shortcut: 'Ctrl+Z', action: undo, disabled: historyIndex <= 0 },
+        { label: 'Redo', shortcut: 'Ctrl+Shift+Z', action: redo, disabled: historyIndex >= history.length - 1 },
+        { type: 'separator' },
+        { label: 'Cut', shortcut: 'Ctrl+X', action: () => {} },
+        { label: 'Copy', shortcut: 'Ctrl+C', action: () => {} },
+        { label: 'Paste', shortcut: 'Ctrl+V', action: () => {} },
+        { type: 'separator' },
+        { label: 'Free Transform', shortcut: 'Ctrl+T', action: () => {} },
+      ]
+    },
+    {
+      label: 'Layer',
+      items: [
+        { label: 'New Layer', shortcut: 'Ctrl+Shift+N', action: () => addNewLayer() },
+        { label: 'Duplicate Layer', shortcut: 'Ctrl+J', action: () => selectedLayer && duplicateLayer(selectedLayer.id), disabled: !selectedLayer },
+        { label: 'Delete Layer', shortcut: 'Del', action: () => selectedLayerIds.forEach(deleteLayer), disabled: selectedLayerIds.length === 0 },
+        { type: 'separator' },
+        { label: 'Layer Style', action: () => {} },
+        { label: 'Rasterize', action: () => {} },
+        { type: 'separator' },
+        { label: 'Merge Down', shortcut: 'Ctrl+E', action: () => {} },
+        { label: 'Merge Visible', shortcut: 'Ctrl+Shift+E', action: () => {} },
+        { label: 'Flatten Image', action: () => {} },
+      ]
+    },
+    {
+      label: 'Select',
+      items: [
+        { label: 'All', shortcut: 'Ctrl+A', action: () => {} },
+        { label: 'Deselect', shortcut: 'Ctrl+D', action: () => setSelectedLayerIds([]) },
+        { label: 'Reselect', shortcut: 'Ctrl+Shift+D', action: () => {} },
+        { type: 'separator' },
+        { label: 'Inverse', shortcut: 'Ctrl+Shift+I', action: () => {} },
+        { type: 'separator' },
+        { label: 'Color Range...', action: () => {} },
+      ]
+    },
+    {
+      label: 'Filter',
+      items: [
+        { label: 'Blur', action: () => {} },
+        { label: 'Sharpen', action: () => {} },
+        { label: 'Noise', action: () => {} },
+        { type: 'separator' },
+        { label: 'Filter Gallery...', action: () => {} },
+      ]
+    },
+    {
+      label: 'View',
+      items: [
+        { label: 'Zoom In', shortcut: 'Ctrl++', action: () => setZoom(prev => Math.min(5, prev + 0.25)) },
+        { label: 'Zoom Out', shortcut: 'Ctrl+-', action: () => setZoom(prev => Math.max(0.1, prev - 0.25)) },
+        { label: 'Actual Size', shortcut: 'Ctrl+1', action: () => { setZoom(1); setPan({ x: 0, y: 0 }); } },
+        { label: 'Fit on Screen', shortcut: 'Ctrl+0', action: () => { setZoom(1); setPan({ x: 0, y: 0 }); } },
+        { type: 'separator' },
+        { label: 'Grid', checked: showGrid, action: () => setShowGrid(!showGrid) },
+        { label: 'Rulers', checked: showRulers, action: () => setShowRulers(!showRulers) },
+        { label: 'Guides', action: () => {} },
+        { type: 'separator' },
+        { label: 'Reset Workspace', action: resetWorkspace },
+      ]
+    },
+    {
+      label: 'Window',
+      items: PANELS.map(p => ({
+        label: p.label,
+        checked: panels.find(pn => pn.id === p.id)?.open,
+        action: () => togglePanel(p.id),
+      })),
+    },
+    {
+      label: 'Help',
+      items: [
+        { label: 'Keyboard Shortcuts', action: () => {} },
+        { label: 'Documentation', action: () => {} },
+        { type: 'separator' },
+        { label: 'About Design Studio', action: () => {} },
+      ]
+    },
   ];
 
   return (
-    <div className="ds-editor">
-      <div className="ds-editor-header">
-        <h3>Workspace Editor Desain</h3>
-        <div className="ds-editor-tabs">
-          {tabButtons.map(tab => (
+    <div className="ds-workspace" onClick={() => setActiveMenu(null)}>
+      {/* Menu Bar */}
+      <div className="ds-menu-bar" onClick={e => e.stopPropagation()}>
+        {menuBar.map((menu, idx) => (
+          <div key={idx} className="ds-menu">
             <button
-              key={tab.id}
               type="button"
-              className={`ds-editor-tab ${activeTab === tab.id ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
+              className={`ds-menu-title ${activeMenu === idx ? 'active' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveMenu(activeMenu === idx ? null : idx);
+              }}
             >
-              {tab.label} <span className="ds-tab-count">{tab.count}</span>
+              {menu.label}
             </button>
+            {activeMenu === idx && (
+              <div className="ds-menu-dropdown">
+                {menu.items.map((item, i) => (
+                  <div key={i} className={item.type === 'separator' ? 'ds-menu-separator' : 'ds-menu-item'}>
+                    {item.type !== 'separator' && (
+                      <button
+                        type="button"
+                        className={`ds-menu-btn ${item.disabled ? 'disabled' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!item.disabled && item.action) item.action();
+                          setActiveMenu(null);
+                        }}
+                        disabled={item.disabled}
+                      >
+                        <span className="ds-menu-label">{item.label}</span>
+                        {item.shortcut && <span className="ds-menu-shortcut">{item.shortcut}</span>}
+                        {item.checked && <span className="ds-menu-check">✓</span>}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        <div className="ds-menu-spacer" />
+        <div className="ds-menu-status">
+          <span>Doc: {design?.title || 'Untitled'}</span>
+          <span className="ds-zoom-display">{Math.round(zoom * 100)}%</span>
+        </div>
+      </div>
+
+      {/* Option Bar */}
+      <div className="ds-option-bar">
+        <div className="ds-option-tool-info">
+          <span className="ds-tool-icon">{TOOLS.find(t => t.id === activeTool)?.icon}</span>
+          <span className="ds-tool-name">{TOOLS.find(t => t.id === activeTool)?.label}</span>
+        </div>
+        <div className="ds-option-controls">
+          {activeTool === 'text' && (
+            <>
+              <select className="ds-opt-select" value={optionBar.fontFamily} onChange={e => setOptionBar({...optionBar, fontFamily: e.target.value})}>
+                {FONT_OPTIONS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+              </select>
+              <input type="number" className="ds-opt-input" value={optionBar.fontSize} onChange={e => setOptionBar({...optionBar, fontSize: parseInt(e.target.value)})} min="6" max="200" />
+              <select className="ds-opt-select" value={optionBar.fontWeight} onChange={e => setOptionBar({...optionBar, fontWeight: e.target.value})}>
+                <option value="normal">Normal</option>
+                <option value="bold">Bold</option>
+                <option value="100">Thin</option>
+                <option value="300">Light</option>
+                <option value="500">Medium</option>
+                <option value="600">Semi-bold</option>
+                <option value="700">Bold</option>
+                <option value="900">Black</option>
+              </select>
+              <input type="color" className="ds-opt-color" value={optionBar.color} onChange={e => setOptionBar({...optionBar, color: e.target.value})} />
+              <select className="ds-opt-select" value={optionBar.align} onChange={e => setOptionBar({...optionBar, align: e.target.value})}>
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </>
+          )}
+          {activeTool === 'shape' && (
+            <>
+              <select className="ds-opt-select" value={optionBar.shapeType} onChange={e => setOptionBar({...optionBar, shapeType: e.target.value})}>
+                <option value="rect">Rectangle</option>
+                <option value="circle">Ellipse</option>
+                <option value="polygon">Polygon</option>
+                <option value="line">Line</option>
+                <option value="custom">Custom</option>
+              </select>
+              <input type="color" className="ds-opt-color" value={optionBar.fill} onChange={e => setOptionBar({...optionBar, fill: e.target.value})} title="Fill" />
+              <input type="color" className="ds-opt-color" value={optionBar.stroke} onChange={e => setOptionBar({...optionBar, stroke: e.target.value})} title="Stroke" />
+              <input type="number" className="ds-opt-input" value={optionBar.strokeWidth} onChange={e => setOptionBar({...optionBar, strokeWidth: parseFloat(e.target.value)})} min="0" max="50" step="0.5" placeholder="Stroke" />
+              <input type="number" className="ds-opt-input" value={optionBar.radius} onChange={e => setOptionBar({...optionBar, radius: parseFloat(e.target.value)})} min="0" max="100" placeholder="Radius" />
+            </>
+          )}
+          {activeTool === 'move' && (
+            <>
+              <label className="ds-opt-check"><input type="checkbox" checked={optionBar.autoSelect} onChange={e => setOptionBar({...optionBar, autoSelect: e.target.checked})} /> Auto-Select</label>
+              <label className="ds-opt-check"><input type="checkbox" checked={optionBar.showTransform} onChange={e => setOptionBar({...optionBar, showTransform: e.target.checked})} /> Show Transform</label>
+              <select className="ds-opt-select" value={optionBar.align} onChange={e => setOptionBar({...optionBar, align: e.target.value})}>
+                <option value="left">Align Left</option>
+                <option value="center">Align Center</option>
+                <option value="right">Align Right</option>
+                <option value="top">Align Top</option>
+                <option value="middle">Align Middle</option>
+                <option value="bottom">Align Bottom</option>
+              </select>
+            </>
+          )}
+        </div>
+        <div className="ds-option-quick-actions">
+          <button className="ds-opt-btn" title="Export SVG (Ctrl+E)" onClick={exportSvg}>⬇ SVG</button>
+          <button className="ds-opt-btn" title="Save (Ctrl+S)" onClick={handleSave}>💾 Save</button>
+          <button className="ds-opt-btn" title="Close" onClick={onClose}>✕</button>
+        </div>
+      </div>
+
+      <div className="ds-workspace-main">
+        {/* Toolbox - Left */}
+        <div className="ds-toolbox">
+          {TOOLS.map(tool => (
+            <button
+              key={tool.id}
+              type="button"
+              className={`ds-tool-btn ${activeTool === tool.id ? 'active' : ''}`}
+              onClick={() => handleToolSelect(tool.id)}
+              title={`${tool.label} (${tool.shortcut})`}
+              style={{ cursor: tool.cursor }}
+            >
+              <span>{tool.icon}</span>
+            </button>
+          ))}
+          <div className="ds-toolbox-divider" />
+          {/* Color chips */}
+          <div className="ds-toolbox-colors">
+            <div className="ds-color-chip-group">
+              <input
+                type="color"
+                className="ds-color-chip-fill"
+                value={colorFill}
+                onChange={e => { setColorFill(e.target.value); setOptionBar({...optionBar, fill: e.target.value}); }}
+                title="Fill Color"
+              />
+              <input
+                type="color"
+                className="ds-color-chip-stroke"
+                value={colorStroke}
+                onChange={e => { setColorStroke(e.target.value); setOptionBar({...optionBar, stroke: e.target.value}); }}
+                title="Stroke Color"
+              />
+            </div>
+            <button className="ds-tool-btn" title="Swap Colors (X)" onClick={() => { const t = colorFill; setColorFill(colorStroke); setColorStroke(t); }}>⇄</button>
+            <button className="ds-tool-btn" title="Default Colors (D)" onClick={() => { setColorFill('#000000'); setColorStroke('#ffffff00'); }}>⬜</button>
+          </div>
+        </div>
+
+        {/* Canvas Area - Center */}
+        <div className="ds-canvas-area" ref={containerRef} onWheel={handleWheel} onMouseDown={handleMouseDown}>
+          {showRulers && (
+            <>
+              <div className="ds-ruler ds-ruler-h">
+                {[...Array(20)].map((_, i) => <span key={i} style={{ left: `${i * 5}%` }}>{i * 50}</span>)}
+              </div>
+              <div className="ds-ruler ds-ruler-v">
+                {[...Array(20)].map((_, i) => <span key={i} style={{ top: `${i * 5}%` }}>{i * 50}</span>)}
+              </div>
+            </>
+          )}
+          <div
+            className="ds-canvas"
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: '0 0',
+            }}
+          >
+            {showGrid && <div className="ds-grid-pattern" />}
+            <div
+              ref={svgRef}
+              className="ds-design-preview"
+              role="img"
+              aria-label="Canvas workspace"
+              dangerouslySetInnerHTML={{ __html: design?.svg || '' }}
+            />
+          </div>
+        </div>
+
+        {/* Panels - Right */}
+        <div className="ds-panels">
+          {panels.map(panel => (
+            <div key={panel.id} className={`ds-panel ${panel.open ? 'open' : 'collapsed'}`}>
+              <div className="ds-panel-header" onClick={() => togglePanel(panel.id)}>
+                <span>{panel.icon}</span>
+                <span>{panel.label}</span>
+                <span className="ds-panel-toggle">{panel.open ? '▼' : '▶'}</span>
+              </div>
+              {panel.open && (
+                <div className="ds-panel-content">
+                  {panel.id === 'layers' && (
+                    <div className="ds-layers-panel">
+                      <div className="ds-layers-toolbar">
+                        <button className="ds-mini-btn" title="New Layer" onClick={() => addNewLayer()}>+</button>
+                        <button className="ds-mini-btn" title="New Group" onClick={() => addNewLayer('group')}>☰</button>
+                        <button className="ds-mini-btn" title="Delete" onClick={() => selectedLayerIds.forEach(deleteLayer)} disabled={selectedLayerIds.length === 0}>🗑</button>
+                      </div>
+                      <div className="ds-layers-list">
+                        {flatLayers.map(layer => (
+                          <div
+                            key={layer.id}
+                            className={`ds-layer-row ${selectedLayerIds.includes(layer.id) ? 'selected' : ''} ${layer.locked ? 'locked' : ''} ${!layer.visible ? 'hidden' : ''}`}
+                            style={{ paddingLeft: `${12 + layer.depth * 16}px` }}
+                            onClick={() => {
+                              if (e.shiftKey) {
+                                setSelectedLayerIds(prev => [...prev, layer.id]);
+                              } else if (e.ctrlKey || e.metaKey) {
+                                setSelectedLayerIds(prev => prev.includes(layer.id) ? prev.filter(id => id !== layer.id) : [...prev, layer.id]);
+                              } else {
+                                setSelectedLayerIds([layer.id]);
+                              }
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              // Context menu for layer
+                            }}
+                          >
+                            <button
+                              className="ds-layer-visibility"
+                              onClick={(e) => { e.stopPropagation(); toggleLayerVisibility(layer.id); }}
+                              title={layer.visible ? 'Hide' : 'Show'}
+                            >
+                              {layer.visible ? '👁' : '🚫'}
+                            </button>
+                            <button
+                              className="ds-layer-lock"
+                              onClick={(e) => { e.stopPropagation(); toggleLayerLock(layer.id); }}
+                              title={layer.locked ? 'Unlock' : 'Lock'}
+                            >
+                              {layer.locked ? '🔒' : '🔓'}
+                            </button>
+                            <span className="ds-layer-icon">{getLayerIcon(layer.type)}</span>
+                            <span className="ds-layer-name" title={layer.name}>{layer.name}</span>
+                            <span className="ds-layer-opacity">{Math.round(layer.opacity * 100)}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  
+                  {panel.id === 'properties' && selectedLayer && (
+                    <div className="ds-properties-panel">
+                      <h4>{selectedLayer.name}</h4>
+                      <div className="ds-prop-row">
+                        <label>Opacity</label>
+                        <input type="range" min="0" max="100" value={selectedLayer.opacity * 100} onChange={e => updateLayerInSvg(selectedLayer.id, { opacity: parseFloat(e.target.value) / 100 })} />
+                        <span>{Math.round(selectedLayer.opacity * 100)}%</span>
+                      </div>
+                      {(selectedLayer.type === 'text' || selectedLayer.tagName === 'text') && (
+                        <>
+                          <div className="ds-prop-row">
+                            <label>Font Family</label>
+                            <select value={selectedLayer.fontFamily} onChange={e => updateLayerInSvg(selectedLayer.id, { fontFamily: e.target.value })}>
+                              {FONT_OPTIONS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+                            </select>
+                          </div>
+                          <div className="ds-prop-row">
+                            <label>Font Size</label>
+                            <input type="number" value={parseInt(selectedLayer.fontSize) || 16} onChange={e => updateLayerInSvg(selectedLayer.id, { fontSize: `${e.target.value}px` })} min="6" max="200" />
+                          </div>
+                          <div className="ds-prop-row">
+                            <label>Font Weight</label>
+                            <select value={selectedLayer.fontWeight} onChange={e => updateLayerInSvg(selectedLayer.id, { fontWeight: e.target.value })}>
+                              <option value="normal">Normal</option>
+                              <option value="bold">Bold</option>
+                              <option value="100">Thin</option>
+                              <option value="300">Light</option>
+                              <option value="500">Medium</option>
+                              <option value="600">Semi-bold</option>
+                              <option value="700">Bold</option>
+                              <option value="900">Black</option>
+                            </select>
+                          </div>
+                          <div className="ds-prop-row">
+                            <label>Text Color</label>
+                            <input type="color" value={selectedLayer.fill} onChange={e => updateLayerInSvg(selectedLayer.id, { fill: e.target.value })} />
+                          </div>
+                          <div className="ds-prop-row">
+                            <label>Text Content</label>
+                            <textarea value={selectedLayer.textContent} onChange={e => updateLayerInSvg(selectedLayer.id, { textContent: e.target.value })} rows={3} />
+                          </div>
+                        </>
+                      )}
+                      {(selectedLayer.type === 'shape' || selectedLayer.type === 'path') && (
+                        <>
+                          <div className="ds-prop-row">
+                            <label>Fill</label>
+                            <input type="color" value={selectedLayer.fill} onChange={e => updateLayerInSvg(selectedLayer.id, { fill: e.target.value })} />
+                          </div>
+                          <div className="ds-prop-row">
+                            <label>Stroke</label>
+                            <input type="color" value={selectedLayer.stroke} onChange={e => updateLayerInSvg(selectedLayer.id, { stroke: e.target.value })} />
+                          </div>
+                          <div className="ds-prop-row">
+                            <label>Stroke Width</label>
+                            <input type="number" value={parseFloat(selectedLayer.strokeWidth) || 1} onChange={e => updateLayerInSvg(selectedLayer.id, { strokeWidth: e.target.value })} min="0" max="50" step="0.5" />
+                          </div>
+                        </>
+                      )}
+                      <div className="ds-prop-row">
+                        <label>Transform</label>
+                        <input type="text" value={selectedLayer.transform} onChange={e => updateLayerInSvg(selectedLayer.id, { transform: e.target.value })} placeholder="translate(x,y) rotate(deg) scale(x,y)" />
+                      </div>
+                    </div>
+                  )}
+                  
+                  {panel.id === 'color' && (
+                    <div className="ds-color-panel">
+                      <div className="ds-color-picker-large">
+                        <input type="color" value={colorFill} onChange={e => setColorFill(e.target.value)} style={{ width: '100%', height: '120px', border: 'none', borderRadius: '4px', cursor: 'crosshair' }} />
+                      </div>
+                      <div className="ds-color-chips">
+                        <label>Fill: <input type="color" value={colorFill} onChange={e => { setColorFill(e.target.value); setOptionBar({...optionBar, fill: e.target.value}); }} /></label>
+                        <label>Stroke: <input type="color" value={colorStroke} onChange={e => { setColorStroke(e.target.value); setOptionBar({...optionBar, stroke: e.target.value}); }} /></label>
+                      </div>
+                      <div className="ds-color-modes">
+                        <button className="ds-mini-btn">RGB</button>
+                        <button className="ds-mini-btn">HSB</button>
+                        <button className="ds-mini-btn">CMYK</button>
+                        <button className="ds-mini-btn">HEX</button>
+                      </div>
+                    </div>
+                  )}
+                  
+                  {panel.id === 'swatches' && (
+                    <div className="ds-swatches-panel">
+                      <div className="ds-swatches-grid">
+                        {['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#ffa500', '#800080', '#008000', '#ffc0cb', '#a52a2a', '#808080', '#c0c0c0', '#404040'].map(c => (
+                          <button key={c} className="ds-swatch" style={{ background: c }} onClick={() => { setColorFill(c); setOptionBar({...optionBar, fill: c}); }} title={c} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  
+                  {panel.id === 'styles' && (
+                    <div className="ds-styles-panel">
+                      <p className="ds-muted">Layer styles coming soon...</p>
+                    </div>
+                  )}
+                  
+                  {panel.id === 'history' && (
+                    <div className="ds-history-panel">
+                      <div className="ds-history-list">
+                        {history.map((h, i) => (
+                          <div key={i} className={`ds-history-item ${i === historyIndex ? 'current' : ''}`} onClick={() => setHistoryIndex(i)}>
+                            {i === 0 ? '📄 Open' : `↩ Step ${i}`}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  
+                  {panel.id === 'libraries' && (
+                    <div className="ds-libraries-panel">
+                      <p className="ds-muted">Libraries panel - connect to cloud assets</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ))}
         </div>
       </div>
 
-      <div className="ds-editor-content">
-        <div className="ds-editor-preview">
-          <div
-            className="ds-design-preview"
-            role="img"
-            aria-label="Preview desain yang diedit"
-            dangerouslySetInnerHTML={{ __html: previewSvg }}
-          />
+      {/* Status Bar */}
+      <div className="ds-status-bar">
+        <div className="ds-status-left">
+          <span>Layer: {selectedLayer?.name || 'None'}</span>
+          <span>|</span>
+          <span>{selectedLayer?.type || ''}</span>
+          <span>|</span>
+          <span>Zoom: {Math.round(zoom * 100)}%</span>
         </div>
-
-        <div className="ds-editor-sidebar">
-          {activeTab === 'colors' && (
-            <div className="ds-editor-section">
-              <h4>Palet Warna</h4>
-              <p className="ds-editor-hint">Klik warna untuk mengubahnya. Perubahan langsung terlihat di preview.</p>
-              {Object.entries(colorMap).map(([original, current]) => (
-                <div key={original} className="ds-color-edit-row">
-                  <input
-                    type="color"
-                    value={current}
-                    onChange={(e) => handleColorChange(original, e.target.value)}
-                    className="ds-color-picker"
-                    title={original}
-                  />
-                  <span className="ds-color-original" style={{ color: original }}>{original}</span>
-                  <span className="ds-color-arrow">→</span>
-                  <span className="ds-color-current" style={{ color: current }}>{current}</span>
-                </div>
-              ))}
-              {Object.keys(colorMap).length === 0 && <p className="ds-muted">Tidak ada warna terdeteksi di SVG.</p>}
-            </div>
-          )}
-
-          {activeTab === 'typography' && (
-            <div className="ds-editor-section">
-              <h4>Tipografi</h4>
-              <p className="ds-editor-hint">Ubah font family dan ukuran untuk semua elemen teks.</p>
-              {textEdits.map((text, idx) => (
-                <div key={text.id} className="ds-typography-edit-row">
-                  <label>
-                    <span>Teks {idx + 1}</span>
-                    <select
-                      value={text.fontFamily || 'system-ui, sans-serif'}
-                      onChange={(e) => handleTextChange(text.id, 'fontFamily', e.target.value)}
-                      className="ds-font-select"
-                    >
-                      {FONT_OPTIONS.map(f => (
-                        <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>{f.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    <span>Ukuran</span>
-                    <input
-                      type="number"
-                      value={parseInt(text.fontSize) || 16}
-                      onChange={(e) => handleTextChange(text.id, 'fontSize', `${e.target.value}px`)}
-                      className="ds-font-size-input"
-                      min="8"
-                      max="120"
-                    />
-                  </label>
-                  <label>
-                    <span>Warna</span>
-                    <input
-                      type="color"
-                      value={text.fill || '#000000'}
-                      onChange={(e) => handleTextChange(text.id, 'fill', e.target.value)}
-                      className="ds-font-color-input"
-                    />
-                  </label>
-                </div>
-              ))}
-              {textEdits.length === 0 && <p className="ds-muted">Tidak ada elemen teks terdeteksi di SVG.</p>}
-            </div>
-          )}
-
-          {activeTab === 'text' && (
-            <div className="ds-editor-section">
-              <h4>Konten Teks</h4>
-              <p className="ds-editor-hint">Edit teks langsung. Gunakan Shift+Enter untuk baris baru.</p>
-              {textEdits.map((text, idx) => (
-                <div key={text.id} className="ds-text-edit-row">
-                  <label>
-                    <span>Teks {idx + 1}</span>
-                    <textarea
-                      value={text.content}
-                      onChange={(e) => handleTextChange(text.id, 'content', e.target.value)}
-                      className="ds-text-content-input"
-                      rows={2}
-                      placeholder="Masukkan teks..."
-                    />
-                  </label>
-                  <div className="ds-text-align">
-                    <label>
-                      <input
-                        type="radio"
-                        name={`align-${text.id}`}
-                        value="start"
-                        checked={text.textAnchor === 'start' || !text.textAnchor}
-                        onChange={(e) => handleTextChange(text.id, 'textAnchor', e.target.value)}
-                      />
-                      <span>Kiri</span>
-                    </label>
-                    <label>
-                      <input
-                        type="radio"
-                        name={`align-${text.id}`}
-                        value="middle"
-                        checked={text.textAnchor === 'middle'}
-                        onChange={(e) => handleTextChange(text.id, 'textAnchor', e.target.value)}
-                      />
-                      <span>Tengah</span>
-                    </label>
-                    <label>
-                      <input
-                        type="radio"
-                        name={`align-${text.id}`}
-                        value="end"
-                        checked={text.textAnchor === 'end'}
-                        onChange={(e) => handleTextChange(text.id, 'textAnchor', e.target.value)}
-                      />
-                      <span>Kanan</span>
-                    </label>
-                  </div>
-                </div>
-              ))}
-              {textEdits.length === 0 && <p className="ds-muted">Tidak ada elemen teks terdeteksi di SVG.</p>}
-            </div>
-          )}
+        <div className="ds-status-center">
+          <span>Document: {design?.title || 'Untitled'}</span>
+          <span>|</span>
+          <span>{activeTool}</span>
         </div>
-      </div>
-
-      <div className="ds-editor-actions">
-        <button type="button" className="ds-btn ds-btn-ghost" onClick={handleReset}>Reset</button>
-        <button type="button" className="ds-btn ds-btn-ghost" onClick={onClose}>Tutup</button>
-        <button type="button" className="ds-btn ds-btn-primary" onClick={handleSave}>Simpan Perubahan</button>
+        <div className="ds-status-right">
+          <button className="ds-status-btn" onClick={() => setZoom(1)} title="100%">100%</button>
+          <button className="ds-status-btn" onClick={() => setShowGrid(!showGrid)} title="Toggle Grid">{showGrid ? '☑' : '☐'} Grid</button>
+          <button className="ds-status-btn" onClick={() => setShowRulers(!showRulers)} title="Toggle Rulers">{showRulers ? '☑' : '☐'} Rulers</button>
+        </div>
       </div>
     </div>
   );
+};
+
+const getLayerIcon = (type) => {
+  const icons = {
+    text: 'T',
+    path: '✎',
+    shape: '○',
+    line: '━',
+    group: '☰',
+    image: '🖼',
+    gradient: '⬡',
+    'gradient-stop': '◆',
+    defs: '⚙',
+    element: '□',
+  };
+  return icons[type] || '□';
 };
 
 const DesignCard = ({ design, onEdit, onDownload }) => {
@@ -567,7 +1194,6 @@ const DesignStudio = () => {
   };
 
   const handleSaveDesign = (updatedDesign) => {
-    // Update the design in messages
     setMessages(prev => prev.map(m => {
       if (m.design && m.design.title === editingDesign?.title) {
         return { ...m, design: updatedDesign };
@@ -592,7 +1218,7 @@ const DesignStudio = () => {
             Buat logo, poster, banner, konten sosial media, identitas merek, elemen UI,
             dan mockup langsung dari brief — lengkap dengan palet, font, dan SVG siap pakai.
             <br />
-            <strong>Workspace Editor:</strong> klik "Edit di Workspace" pada hasil desain untuk mengubah warna, font, dan teks langsung.
+            <strong>Workspace Editor (Photoshop-like):</strong> klik "Edit di Workspace" pada hasil desain untuk membuka editor lengkap dengan Menu Bar, Option Bar, Toolbox, Panel Palettes (Layers, Properties, Color, Swatches, History), Canvas, dan Status Bar.
           </p>
         </div>
         <div className="ds-head-actions">
@@ -623,7 +1249,7 @@ const DesignStudio = () => {
       {editingDesign ? (
         /* Editor Workspace Mode */
         <div className="ds-editor-fullscreen">
-          <DesignEditor
+          <DesignWorkspace
             design={editingDesign}
             originalSvg={editingOriginalSvg}
             onSave={handleSaveDesign}
