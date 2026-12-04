@@ -1060,6 +1060,10 @@ const DesignStudio = () => {
   const threadRef = useRef(null);
   const textareaRef = useRef(null);
 
+  // Reference images state
+  const [referenceImages, setReferenceImages] = useState([]);
+  const fileInputRef = useRef(null);
+
   // Editor state
   const [editingDesign, setEditingDesign] = useState(null);
   const [editingOriginalSvg, setEditingOriginalSvg] = useState('');
@@ -1136,6 +1140,54 @@ const DesignStudio = () => {
     }
   };
 
+  // File upload handlers
+  const handleFileUpload = (files) => {
+    const validFiles = Array.from(files).filter(f => 
+      f.type.startsWith('image/') || f.type === 'application/pdf'
+    );
+    
+    validFiles.forEach(file => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setReferenceImages(prev => [...prev, {
+          id: `ref-${Date.now()}-${Math.random()}`,
+          name: file.name,
+          type: file.type,
+          size: file.size,
+          dataUrl: e.target.result,
+          preview: file.type.startsWith('image/') ? e.target.result : null,
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const removeReferenceImage = (id) => {
+    setReferenceImages(prev => prev.filter(img => img.id !== id));
+  };
+
+  const clearReferenceImages = () => {
+    setReferenceImages([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const triggerFileInput = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer.files.length > 0) {
+      handleFileUpload(e.dataTransfer.files);
+    }
+  };
+
   const generate = async (overrideBrief, overrideKind) => {
     const text = (overrideBrief ?? brief).trim();
     if (!text) {
@@ -1161,6 +1213,11 @@ const DesignStudio = () => {
           dimensions,
           history,
           session_id: sessionId || undefined,
+          referenceImages: referenceImages.map(img => ({
+            name: img.name,
+            type: img.type,
+            dataUrl: img.dataUrl,
+          })),
         }),
       });
       const raw = await res.text();
@@ -1286,6 +1343,78 @@ const DesignStudio = () => {
                   <span aria-hidden="true">{k.icon}</span>{k.label}
                 </button>
               ))}
+            </div>
+
+            {/* Reference Images Upload */}
+            <div className="ds-upload-section">
+              <input
+                type="file"
+                ref={fileInputRef}
+                id="design-file-upload"
+                className="ds-file-input"
+                accept="image/*,.pdf"
+                multiple
+                onChange={(e) => handleFileUpload(e.target.files)}
+                style={{ display: 'none' }}
+              />
+              <div
+                className={`ds-drop-zone ${referenceImages.length > 0 ? 'has-files' : ''}`}
+                onClick={triggerFileInput}
+                onDragOver={handleDragOver}
+                onDrop={handleDrop}
+              >
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  multiple
+                  onChange={(e) => handleFileUpload(e.target.files)}
+                  style={{ display: 'none' }}
+                />
+                <div className="ds-drop-content">
+                  <span className="ds-drop-icon">📎</span>
+                  <p className="ds-drop-text">
+                    {referenceImages.length === 0 
+                      ? 'Klik atau tarik gambar referensi di sini (PNG, JPG, SVG, PDF)' 
+                      : `${referenceImages.length} file referensi ditambahkan`}
+                  </p>
+                  <span className="ds-drop-hint">Maks 5 file · 10MB/file</span>
+                </div>
+                {referenceImages.length > 0 && (
+                  <button
+                    type="button"
+                    className="ds-clear-refs"
+                    onClick={(e) => { e.stopPropagation(); clearReferenceImages(); }}
+                    title="Hapus semua referensi"
+                  >
+                    ✕ Hapus
+                  </button>
+                )}
+              </div>
+              {referenceImages.length > 0 && (
+                <div className="ds-ref-previews">
+                  {referenceImages.map(img => (
+                    <div key={img.id} className="ds-ref-item">
+                      {img.preview ? (
+                        <img src={img.preview} alt={img.name} className="ds-ref-thumb" />
+                      ) : (
+                        <div className="ds-ref-thumb pdf-icon">📄</div>
+                      )}
+                      <div className="ds-ref-info">
+                        <span className="ds-ref-name" title={img.name}>{img.name}</span>
+                        <span className="ds-ref-size">{(img.size / 1024).toFixed(1)} KB</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="ds-ref-remove"
+                        onClick={(e) => { e.stopPropagation(); removeReferenceImage(img.id); }}
+                        aria-label={`Hapus ${img.name}`}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <textarea
