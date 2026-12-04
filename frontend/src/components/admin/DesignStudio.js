@@ -52,8 +52,12 @@ const extractLayers = (svg) => {
       // Skip invisible/empty groups
       if (tagName === 'g' && node.children.length === 0) return;
       
+      // Add data-layer-id for reliable matching later
+      const currentLayerId = `layer-${layerId++}`;
+      node.setAttribute('data-layer-id', currentLayerId);
+      
       const layer = {
-        id: `layer-${layerId++}`,
+        id: currentLayerId,
         name: node.getAttribute('id') || node.getAttribute('class') || tagName,
         tagName,
         type: getLayerType(tagName, node),
@@ -79,7 +83,6 @@ const extractLayers = (svg) => {
       });
       
       if (parentId) {
-        // Will be added to parent's children
         return layer;
       }
       layers.push(layer);
@@ -92,7 +95,10 @@ const extractLayers = (svg) => {
     if (layer) layers.push(layer);
   });
   
-  return layers;
+  // Return both layers and the modified doc for serialization
+  const serializer = new XMLSerializer();
+  const modifiedSvg = serializer.serializeToString(doc.documentElement);
+  return { layers, modifiedSvg };
 };
 
 const getLayerType = (tagName, node) => {
@@ -178,13 +184,13 @@ const DesignWorkspace = ({ design, onSave, onClose, originalSvg }) => {
   // Initialize layers from SVG
   useEffect(() => {
     if (design?.svg) {
-      const extractedLayers = extractLayers(design.svg);
-      setLayers(extractedLayers);
-      if (extractedLayers.length > 0) {
-        setSelectedLayerIds([extractedLayers[0].id]);
+      const extracted = extractLayers(design.svg);
+      setLayers(extracted.layers);
+      if (extracted.layers.length > 0) {
+        setSelectedLayerIds([extracted.layers[0].id]);
       }
-      // Initialize history
-      setHistory([design.svg]);
+      // Initialize history with the modified SVG (with data-layer-id attributes)
+      setHistory([extracted.modifiedSvg]);
       setHistoryIndex(0);
     }
   }, [design]);
@@ -214,42 +220,39 @@ const DesignWorkspace = ({ design, onSave, onClose, originalSvg }) => {
       if (l.children.length > 0) return { ...l, children: l.children.map(c => c.id === layerId ? { ...c, ...updates } : c) };
       return l;
     }));
+    // Save to history after a short delay (debounced)
+    setTimeout(() => {
+      const newSvg = applyLayersToSvg();
+      saveToHistory(newSvg);
+    }, 0);
   };
 
   // Apply all layer changes to SVG
   const applyLayersToSvg = () => {
     if (!design?.svg) return originalSvg;
     const parser = new DOMParser();
-    const doc = parser.parseFromString(design.svg, 'image/svg+xml');
-    
-    const updateNode = (node, layer) => {
-      if (updates.fill !== undefined) node.setAttribute('fill', layer.fill);
-      if (updates.stroke !== undefined) node.setAttribute('stroke', layer.stroke);
-      if (updates.strokeWidth !== undefined) node.setAttribute('stroke-width', layer.strokeWidth);
-      if (updates.opacity !== undefined) node.setAttribute('opacity', layer.opacity);
-      if (updates.transform !== undefined) node.setAttribute('transform', layer.transform);
-      if (updates.fontSize !== undefined) node.setAttribute('font-size', layer.fontSize);
-      if (updates.fontFamily !== undefined) node.setAttribute('font-family', layer.fontFamily);
-      if (updates.fontWeight !== undefined) node.setAttribute('font-weight', layer.fontWeight);
-      if (updates.textContent !== undefined && (layer.tagName === 'text' || layer.tagName === 'tspan')) {
-        node.textContent = layer.textContent;
-      }
-      if (layer.visible === false) node.style.display = 'none';
-      else node.style.display = '';
-      
-      layer.children.forEach(child => {
-        const childNode = Array.from(node.children).find(n => n.tagName.toLowerCase() === child.tagName);
-        if (childNode) updateNode(childNode, child);
-      });
-    };
+    // Use the current SVG from history (which has data-layer-id attributes)
+    const currentSvg = history[historyIndex] || design.svg;
+    const doc = parser.parseFromString(currentSvg, 'image/svg+xml');
     
     flatLayers.forEach(layer => {
-      const node = Array.from(doc.documentElement.children).find(n => {
-        // Match by id or position
-        return n.getAttribute('id') === layer.id.replace('layer-', '') || 
-               n.getAttribute('class') === layer.id.replace('layer-', '');
-      });
-      if (node) updateNode(node, layer);
+      // Find node by data-layer-id attribute (reliable matching)
+      const node = doc.querySelector(`[data-layer-id="${layer.id}"]`);
+      if (node) {
+        if (layer.fill !== undefined && layer.fill !== 'none') node.setAttribute('fill', layer.fill);
+        if (layer.stroke !== undefined && layer.stroke !== 'none') node.setAttribute('stroke', layer.stroke);
+        if (layer.strokeWidth !== undefined) node.setAttribute('stroke-width', layer.strokeWidth);
+        if (layer.opacity !== undefined) node.setAttribute('opacity', layer.opacity);
+        if (layer.transform !== undefined) node.setAttribute('transform', layer.transform);
+        if (layer.fontSize !== undefined) node.setAttribute('font-size', layer.fontSize);
+        if (layer.fontFamily !== undefined) node.setAttribute('font-family', layer.fontFamily);
+        if (layer.fontWeight !== undefined) node.setAttribute('font-weight', layer.fontWeight);
+        if (layer.textContent !== undefined && (layer.tagName === 'text' || layer.tagName === 'tspan')) {
+          node.textContent = layer.textContent;
+        }
+        if (layer.visible === false) node.style.display = 'none';
+        else node.style.display = '';
+      }
     });
     
     const serializer = new XMLSerializer();
