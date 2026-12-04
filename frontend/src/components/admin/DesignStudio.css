@@ -428,3 +428,291 @@
   .ds-btn,
   .ds-swatch { transition: none; }
 }
+
+/* ── Design Actions ──────────────────────────────────────────────────── */
+.ds-design-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Editor Fullscreen ───────────────────────────────────────────────── */
+.ds-editor-fullscreen {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ── Editor Component ────────────────────────────────────────────────── */
+.ds-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #fafaf8;
+}
+
+.ds-editor-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 24px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  background: #fff;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.ds-editor-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.ds-editor-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.ds-editor-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: transparent;
+  border-radius: 999px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ds-editor-tab:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.ds-editor-tab.active {
+  background: var(--accent, #1d1d1f);
+  color: #fff;
+  border-color: transparent;
+}
+
+.ds-tab-count {
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.ds-editor-tab.active .ds-tab-count {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.ds-editor-content {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 16px;
+  padding: 16px 24px;
+  flex: 1;
+  overflow: hidden;
+}
+
+@media (max-width: 1100px) {
+  .ds-editor-content {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ds-editor-preview {
+  background: repeating-conic-gradient(#f4f4f2 0% 25%, #fff 0% 50%) 0 / 16px 16px;
+  border-radius: 12px;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  min-height: 500px;
+}
+
+.ds-editor-preview svg {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.1);
+}
+
+.ds-editor-sidebar {
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  max-height: calc(100vh - 160px);
+}
+
+.ds-editor-section h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ds-editor-hint {
+  margin: 0 0 16px;
+  font-size: 12px;
+  opacity: 0.6;
+  line-height: 1.5;
+}
+
+/* Color Editor */
+.ds-color-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  background: #fafafa;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+
+.ds-color-picker {
+  width: 36px;
+  height: 36px;
+  border: 2px solid rgba(0, 0, 0, 0.1);
+  border-radius: 8px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ds-color-original {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  min-width: 80px;
+}
+
+.ds-color-arrow {
+  opacity: 0.4;
+  font-size: 14px;
+}
+
+.ds-color-current {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 80px;
+}
+
+/* Typography Editor */
+.ds-typography-edit-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: #fafafa;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.ds-typography-edit-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.ds-typography-edit-row span {
+  opacity: 0.7;
+  font-weight: 500;
+}
+
+.ds-font-select {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  background: #fff;
+}
+
+.ds-font-size-input {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+}
+
+.ds-font-color-input {
+  width: 44px;
+  height: 36px;
+  border: 2px solid rgba(0, 0, 0, 0.1);
+  border-radius: 8px;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* Text Editor */
+.ds-text-edit-row {
+  padding: 12px;
+  background: #fafafa;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.ds-text-edit-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.ds-text-edit-row span {
+  opacity: 0.7;
+  font-weight: 500;
+}
+
+.ds-text-content-input {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  resize: vertical;
+  min-height: 60px;
+}
+
+.ds-text-align {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.ds-text-align label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ds-text-align input[type="radio"] {
+  accent-color: var(--accent, #1d1d1f);
+}
+
+/* Editor Actions */
+.ds-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  background: #fff;
+}
