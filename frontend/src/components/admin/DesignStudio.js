@@ -356,7 +356,7 @@ const DesignCard = ({ design }) => {
             disabled={busy || !brief.trim()}
             onClick={() => generate()}
           >
-            {busy ? 'Membuat desain…' : '🌷 Generate desain'}
+            {busy ? 'Membuat desain…' : <span style={{fontSize: '1.4em', lineHeight: 1, display: 'inline-block', transform: 'translateY(2px)'}}>🌷</span> Generate desain}
           </button>
         </div>
 
