@@ -4,7 +4,7 @@ import './PortfolioFooter.css';
 const INSTAGRAM_URL = 'https://www.instagram.com/hanifudinfuadii/';
 const EMAIL = 'framedbyheart@outlook.com';
 const WHATSAPP_NUMBER = '6285119723762';
-const LINKEDIN_URL = 'https://www.linkedin.com/in/mohammad-hanifudin-fuadi-90265b176/';
+const GHOST_URL = 'https://naura.ghost.io/';
 
 const InstagramIcon = () => (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -27,9 +27,9 @@ const WhatsappIcon = () => (
   </svg>
 );
 
-const LinkedinIcon = () => (
+const GhostIcon = () => (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-    <path d="M20.45 20.45h-3.55v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.13 1.45-2.13 2.94v5.67H9.36V9h3.41v1.56h.05c.47-.9 1.63-1.85 3.36-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12zM7.12 20.45H3.56V9h3.56v11.45zM22.23 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.46c.98 0 1.77-.77 1.77-1.73V1.73C24 .77 23.21 0 22.23 0z" />
+    <path d="M12 2C6.48 2 2 6.48 2 12v7a1 1 0 0 0 1.55.83L6 18.2l2.45 1.63a1 1 0 0 0 1.1 0L12 18.2l2.45 1.63a1 1 0 0 0 1.1 0L18 18.2l2.45 1.63A1 1 0 0 0 22 19v-7c0-5.52-4.48-10-10-10zm-3 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" />
   </svg>
 );
 
@@ -91,13 +91,13 @@ const PortfolioFooter = () => {
               </a>
               <a
                 className="footer-social-link"
-                href={LINKEDIN_URL}
+                href={GHOST_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="LinkedIn Mohammad Hanifudin Fuadi"
+                aria-label="Blog hanif naura.ghost.io"
               >
-                <LinkedinIcon />
-                <span className="footer-social-text">Mohammad Hanifudin Fuadi</span>
+                <GhostIcon />
+                <span className="footer-social-text">naura.ghost.io</span>
               </a>
             </div>
           </div>

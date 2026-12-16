@@ -11,6 +11,12 @@ const novelPath = (contentId) => `/novel/${encodeURIComponent(contentId)}`;
 
 const API_URL = typeof window !== 'undefined' ? window.location.origin : '';
 const FALLBACK_COVER = `${process.env.PUBLIC_URL}/images/novel/sampul-utuh.webp`;
+const PUBLISHER_LOGO_FRONT = `${process.env.PUBLIC_URL}/images/novel/logo-knp-front.png`;
+const PUBLISHER_LOGO_BACK = `${process.env.PUBLIC_URL}/images/novel/logo-knp-back.png`;
+const ISBN_PLATE_URL = `${process.env.PUBLIC_URL}/images/novel/isbn-plate.png`;
+/* ISBN terbaca dari barcode pada "cover fix ISBN.jpeg" — bawaan sampul showcase
+   bila metadata.isbn belum diisi lewat dashboard admin. */
+const DEFAULT_ISBN = '9786349764513';
 const DEFAULT_DESCRIPTION = 'Sebuah novel yang mengisahkan perjalanan spiritual seorang anak dalam memahami makna pengorbanan, kasih sayang, dan doa seorang ibu. Narasi yang menyentuh hati dengan prosa yang dalam, mengajak pembaca merenung tentang ikatan batin antara ibu dan anak.';
 const DEFAULT_TAGLINE = 'Doa, Jalan, dan Rumah untuk Jiwa yang Pulang';
 
@@ -290,7 +296,176 @@ const PAPER_SIDE = '#f4efe2';
 const PAPER_EDGE = '#e7dfcd';
 const PAPER_GRAIN = '#d8cdae';
 
-const Book = ({ cover, spine, back, panorama, split, author, interactive }) => {
+/* ==========================================================================
+   Blok ISBN sampul belakang
+   Digambar langsung ke tekstur sisi belakang (kanan-bawah) memakai canvas,
+   lengkap dengan barcode EAN-13 sehingga buku terlihat seperti terbitan
+   resmi. Sumber datanya metadata.isbn yang diisi lewat dashboard admin.
+   ========================================================================== */
+const EAN_L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+const EAN_G = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
+const EAN_R = ['1110010', '1100110', '1101100', '1000010', '1011100', '1001110', '1010000', '1000100', '1001000', '1110100'];
+const EAN_PARITY = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+
+/* Utamakan 13 digit apa adanya; 12 digit dilengkapi digit pemeriksa;
+   selain itu diisi nol di depan agar barcode tetap sah secara visual. */
+const isbnDigitsOf = (raw) => {
+  let digits = (raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 13) return digits;
+  if (digits.length > 13) return digits.slice(0, 13);
+  digits = digits.padStart(12, '0').slice(0, 12);
+  const check = digits.split('').reduce((sum, digit, index) => sum + Number(digit) * (index % 2 ? 3 : 1), 0);
+  return digits + String((10 - (check % 10)) % 10);
+};
+
+const eanBitsOf = (digits) => {
+  let bits = '101';
+  const parity = EAN_PARITY[Number(digits[0])];
+  for (let i = 1; i <= 6; i += 1) bits += (parity[i - 1] === 'L' ? EAN_L : EAN_G)[Number(digits[i])];
+  bits += '01010';
+  for (let i = 7; i <= 12; i += 1) bits += EAN_R[Number(digits[i])];
+  return `${bits}101`;
+};
+
+const isbnFormatted = (digits) => `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6, 10)}-${digits.slice(10, 11)}-${digits.slice(11)}`;
+
+/* Logo penerbit KNP diukur dari "cover fix ISBN.jpeg" relatif terhadap panel
+   sampul: depan kanan-atas; belakang kiri-bawah dengan alas sejajar pelat ISBN
+   di 94,6% tinggi panel. */
+const PUBLISHER_LOGO_FRONT_PLACEMENT = { x: 0.829, y: 0.07, w: 0.098, anchor: 'top' };
+const PUBLISHER_LOGO_BACK_PLACEMENT = { x: 0.086, y: 0.946, w: 0.182, anchor: 'bottom' };
+/* Pelat barcode ISBN dari "ISBN Cover Novel.png" (barcode 9786349764513 beserta
+   nomor ISBN dan nomor barcode tercetak di bawahnya) ditempel di kanan-bawah
+   sampul belakang, pada posisi pelat di cover cetak acuan. */
+const ISBN_PLATE_PLACEMENT = { x: 0.68, y: 0.946, w: 0.262, anchor: 'bottom' };
+
+const drawOverlayImage = (ctx, cw, ch, image, placement) => {
+  if (!image || !image.width || !image.height) return;
+  const dw = cw * placement.w;
+  const dh = dw * (image.height / image.width);
+  const dx = cw * placement.x;
+  const dy = placement.anchor === 'bottom' ? ch * placement.y - dh : ch * placement.y;
+  ctx.drawImage(image, dx, dy, dw, dh);
+};
+
+const drawIsbnBlock = (ctx, cw, ch, isbn) => {
+  const digits = isbnDigitsOf(isbn);
+  if (!digits) return;
+
+  // Geometri meniru pelat ISBN pada "cover fix ISBN.jpeg": lebar 26,2% panel,
+  // margin kanan 5,8%, tinggi 6,2% panel, alas di 94,6% tinggi panel.
+  const boxW = cw * 0.262;
+  const boxH = ch * 0.062;
+  const x0 = cw - boxW - cw * 0.058;
+  const y0 = ch * 0.946 - boxH;
+  const padX = boxW * 0.065;
+  const headH = boxH * 0.24;
+  const gap1 = boxH * 0.07;
+  const barH = boxH * 0.40;
+  const gap2 = boxH * 0.05;
+  const textH = boxH * 0.20;
+  const topPad = boxH * 0.02;
+
+  // Pelat putih blok ISBN di kanan-bawah sampul belakang.
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x0, y0, boxW, boxH);
+
+  // Strip gelap bertuliskan "ISBN 978-xxx-xxxx-x-x" di atas barcode.
+  const headY = y0 + topPad;
+  ctx.fillStyle = '#161616';
+  ctx.fillRect(x0, headY, boxW, headH);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `600 ${Math.max(7, headH * 0.62)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`ISBN ${isbnFormatted(digits)}`, x0 + boxW / 2, headY + headH / 2 + 0.5);
+
+  // Garis-garis barcode EAN-13.
+  const bits = eanBitsOf(digits);
+  const barY = headY + headH + gap1;
+  const moduleW = (boxW - padX * 2) / bits.length;
+  ctx.fillStyle = '#161616';
+  for (let i = 0; i < bits.length; i += 1) {
+    if (bits[i] === '1') ctx.fillRect(x0 + padX + i * moduleW, barY, Math.max(1, moduleW), barH);
+  }
+
+  // Baris angka di bawah barcode, gaya etalase buku cetak.
+  ctx.fillStyle = '#161616';
+  ctx.font = `500 ${Math.max(6, textH * 0.9)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+  ctx.fillText(`${digits[0]} ${digits.slice(1, 7)} ${digits.slice(7)}`, x0 + boxW / 2, barY + barH + gap2 + textH / 2);
+};
+
+/* Gambar satu sisi sampul (atau potongan panorama [x, x+w]) ke canvas, lalu
+   jalankan paintOverlay untuk menempel elemen cetak (logo penerbit, blok ISBN).
+   Tanpa gambar, warna kertas tetap dipakai supaya elemen tetap muncul. */
+const makeSideTexture = (texture, [x, wdt], paintOverlay) => {
+  const image = texture?.image;
+  const hasImage = !!(image && image.width && image.height);
+  const cw = hasImage ? Math.max(1, Math.round(image.width * wdt)) : 512;
+  const ch = hasImage ? image.height : 768;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = PAPER_SIDE;
+  ctx.fillRect(0, 0, cw, ch);
+  if (hasImage) {
+    ctx.drawImage(image, image.width * x, 0, image.width * wdt, image.height, 0, 0, cw, ch);
+  }
+  if (paintOverlay) paintOverlay(ctx, cw, ch);
+  const composed = new THREE.CanvasTexture(canvas);
+  composed.colorSpace = THREE.SRGBColorSpace;
+  composed.anisotropy = 8;
+  composed.wrapS = THREE.ClampToEdgeWrapping;
+  composed.wrapT = THREE.ClampToEdgeWrapping;
+  composed.needsUpdate = true;
+  return composed;
+};
+
+/* Kotak putih kosong bawaan sampul belakang (templat barcode lama yang belum
+   terisi) ditutup dengan smear tekstur tepat di atasnya, supaya hanya pelat
+   barcode ISBN dari file acuan yang terlihat. Posisi kotak diukur dari
+   "sampul-belakang.webp" dan panel belakang "sampul-utuh.webp": x 0,746–0,940,
+   y 0,913–0,973 dari panel. */
+const eraseTemplateBox = (ctx, cw, ch, image, [sliceX, sliceW] = [0, 1]) => {
+  if (!image || !image.width || !image.height) return;
+  const bx = cw * 0.74;
+  const by = ch * 0.906;
+  const bw = cw * 0.205;
+  const bh = ch * 0.072;
+  // Canvas adalah potongan panorama yang direntangkan penuh, jadi koordinat
+  // canvas dipetakan kembali ke gambar sumber lewat faktor skala potongan.
+  const kx = cw / Math.max(1, image.width * sliceW);
+  const srcX = image.width * sliceX + bx / kx;
+  const srcW = bw / kx;
+  const srcY = by * (image.height / ch);
+  ctx.drawImage(image, srcX, Math.max(0, srcY - 3), srcW, 3, bx, by, bw, bh);
+};
+
+/* Tekstur sisi belakang: logo penerbit di kiri-bawah dan pelat barcode ISBN
+   di kanan-bawah (keduanya sejajar seperti pada cover cetak acuan). Pelat PNG
+   dari file acuan didahulukan; blok barcode gambar-canvas dipakai bila admin
+   mengisi ISBN sendiri lewat dashboard. */
+const makeBackTexture = (texture, isbn, slice, logoImage, plateImage) => {
+  if (!isbn && !logoImage && !plateImage) return null;
+  return makeSideTexture(texture, slice, (ctx, cw, ch) => {
+    if (plateImage) eraseTemplateBox(ctx, cw, ch, texture?.image, slice);
+    if (logoImage) drawOverlayImage(ctx, cw, ch, logoImage, PUBLISHER_LOGO_BACK_PLACEMENT);
+    if (plateImage) drawOverlayImage(ctx, cw, ch, plateImage, ISBN_PLATE_PLACEMENT);
+    else if (isbn) drawIsbnBlock(ctx, cw, ch, isbn);
+  });
+};
+
+/* Tekstur sisi depan: logo penerbit ditempel di kanan-atas. */
+const makeFrontTexture = (texture, slice, logoImage) => {
+  if (!logoImage || !texture?.image) return null;
+  return makeSideTexture(texture, slice, (ctx, cw, ch) => {
+    drawOverlayImage(ctx, cw, ch, logoImage, PUBLISHER_LOGO_FRONT_PLACEMENT);
+  });
+};
+
+const Book = ({ cover, spine, back, panorama, split, author, isbn, isbnPlate = false, interactive, publisherLogo = true }) => {
   // Punggung & belakang punya gambar sendiri; bila kosong, punggung memakai
   // sampul depan dan belakang memakai warna kertas bawaan material.
   const frontUrl = cover;
@@ -301,6 +476,11 @@ const Book = ({ cover, spine, back, panorama, split, author, interactive }) => {
   const coverTexture = useImageTexture(frontUrl);
   const spineTextureSrc = useImageTexture(spineUrl);
   const backTextureSrc = useImageTexture(backUrl || frontUrl);
+  // Logo penerbit KNP (depan · belakang) ditempel ke tekstur sampul lewat
+  // compositing canvas, mengikuti penempatan pada cover cetak acuan.
+  const frontLogoTexture = useImageTexture(PUBLISHER_LOGO_FRONT);
+  const backLogoTexture = useImageTexture(PUBLISHER_LOGO_BACK);
+  const isbnPlateTexture = useImageTexture(ISBN_PLATE_URL);
   const group = useRef();
   const drag = useRef({ active: false, id: null, x: 0, y: 0, angle: 0, tilt: 0 });
   // Putaran display seperti barang di etalase: berputar penuh 360° terus-menerus
@@ -337,7 +517,13 @@ const Book = ({ cover, spine, back, panorama, split, author, interactive }) => {
   const [spineU, spineW] = panoramaMode ? (split?.spineU || [panelRatio, panelRatio + spineRatio]) : [0, 1];
   const [frontU, frontW] = panoramaMode ? (split?.front || [panelRatio + spineRatio, 1]) : [0, 1];
 
-  const frontTexture = useMemo(() => sliceTexture(coverTexture, [frontU, frontW]), [coverTexture, frontU, frontW]);
+  const frontTexture = useMemo(() => {
+    if (publisherLogo && frontLogoTexture?.image) {
+      return makeFrontTexture(coverTexture, [frontU, frontW], frontLogoTexture.image)
+        || sliceTexture(coverTexture, [frontU, frontW]);
+    }
+    return sliceTexture(coverTexture, [frontU, frontW]);
+  }, [coverTexture, frontU, frontW, frontLogoTexture, publisherLogo]);
   const backTexture = useMemo(
     () => (panoramaMode ? sliceTexture(coverTexture, [backU, backW]) : null),
     [panoramaMode, coverTexture, backU, backW]
@@ -349,9 +535,23 @@ const Book = ({ cover, spine, back, panorama, split, author, interactive }) => {
   // Sisi belakang tanpa gambar sendiri dibiarkan tanpa map, jadi material
   // memakai warna kertas (#f4efe2) alih-alih menggandakan sampul depan.
   const backMaterialTexture = useMemo(() => {
+    // Logo penerbit + pelat ISBN memakai compositing canvas: gambar belakang +
+    // logo KNP kiri-bawah + pelat barcode (PNG acuan, atau blok gambar-canvas
+    // bila ISBN diisi lewat dashboard) kanan-bawah.
+    const logoImage = publisherLogo ? backLogoTexture?.image : null;
+    const plateImage = isbnPlate ? isbnPlateTexture?.image : null;
+    if (isbn || logoImage || plateImage) {
+      return makeBackTexture(
+        panoramaMode ? coverTexture : (backUrl ? prepTexture(backTextureSrc) : null),
+        isbn,
+        panoramaMode ? [backU, backW] : [0, 1],
+        logoImage,
+        plateImage
+      );
+    }
     if (panoramaMode) return backTexture;
     return backUrl ? sliceTexture(prepTexture(backTextureSrc), [0, 1]) : null;
-  }, [panoramaMode, backTexture, backTextureSrc, backUrl]);
+  }, [panoramaMode, backTexture, backTextureSrc, backUrl, isbn, isbnPlate, coverTexture, backU, backW, backLogoTexture, isbnPlateTexture, publisherLogo]);
 
   /* Satu kotak buku dengan 6 material — urutan BoxGeometry: +X, -X, +Y, -Y, +Z, -Z.
      - +Z (depan)  : potongan sampul depan
@@ -458,14 +658,14 @@ const Book = ({ cover, spine, back, panorama, split, author, interactive }) => {
 
 /* Canvas dipakai ulang untuk hero dan seluruh kartu koleksi, sehingga setiap
    novel yang diterbitkan admin tampil dengan model buku 3D yang sama. */
-export const BookModel = ({ cover, spine = '', back = '', panorama = false, split = { spine: 0.05, back: [0, 0.475], spineU: [0.475, 0.525], front: [0.525, 1] }, author = '', zoom = 6.0, interactive = true }) => (
+export const BookModel = ({ cover, spine = '', back = '', panorama = false, split = { spine: 0.05, back: [0, 0.475], spineU: [0.475, 0.525], front: [0.525, 1] }, author = '', isbn = '', isbnPlate = false, publisherLogo = true, zoom = 6.0, interactive = true }) => (
   <Canvas className="book-canvas-3d" gl={{ antialias: true, alpha: true }} dpr={[1, 2]}>
     <PerspectiveCamera makeDefault position={[0, 0.1, zoom]} fov={40} />
     <ambientLight intensity={1.1} />
     <directionalLight position={[3, 4, 5]} intensity={1.1} />
     <directionalLight position={[-4, -2, 2]} intensity={0.3} />
     <Suspense fallback={null}>
-      <Book key={`${cover}|${spine}|${back}|${panorama}`} cover={cover} spine={spine} back={back} panorama={panorama} split={split} author={author} interactive={interactive} />
+      <Book key={`${cover}|${spine}|${back}|${panorama}|${isbn}|${isbnPlate}|${publisherLogo}`} cover={cover} spine={spine} back={back} panorama={panorama} split={split} author={author} isbn={isbn} isbnPlate={isbnPlate} publisherLogo={publisherLogo} interactive={interactive} />
     </Suspense>
     {/* OrbitControls hanya untuk zoom; rotasi buku diatur oleh drag sendiri
        agar tidak dobel dengan putaran display. */}
@@ -480,6 +680,10 @@ const showcaseModelOf = (novel) => {
   const absolute = (url) => (!url || /^https?:\/\//i.test(url) ? url : `${API_URL}${url}`);
   const coverIsPublic = sides.front && !/^https?:\/\//i.test(sides.front);
   const toCoverUrl = coverIsPublic ? (url) => url : absolute;
+  // ISBN dari dashboard hanya dipakai bila berisi angka; nilai placeholder
+  // seperti "-" diperlakukan kosong agar pelat barcode acuan tetap ditempel.
+  const rawIsbn = novel?.metadata?.isbn?.trim() || '';
+  const metaIsbn = /\d/.test(rawIsbn) ? rawIsbn : '';
   return {
     cover: toCoverUrl(sides.front),
     spine: sides.spine ? toCoverUrl(sides.spine) : '',
@@ -487,6 +691,13 @@ const showcaseModelOf = (novel) => {
     panorama: usesPanoramaFallback(novel),
     split: splitOf(novel),
     author: novel?.metadata?.author?.trim() || '',
+    isbn: metaIsbn || DEFAULT_ISBN,
+    // Bila admin belum mengisi ISBN asli, sampul belakang memakai pelat barcode
+    // PNG dari file acuan (nomor ISBN dan nomor barcode tercetak persis seperti
+    // file); bila ISBN diisi lewat dashboard, blok barcode digambar dari nilai
+    // tersebut. Logo penerbit KNP selalu ditempel pada sampul showcase.
+    isbnPlate: !metaIsbn,
+    publisherLogo: true,
   };
 };
 
