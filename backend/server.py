@@ -216,3 +216,61 @@ async def _mongo_error_handler(request: Request, exc: PyMongoError):
 @app.exception_handler(ConnectionError)
 async def _connection_error_handler(request: Request, exc: ConnectionError):
     return JSONResponse(status_code=503, content={"detail": DB_DOWN_MESSAGE})
+
+
+# ==============================================================================
+# TEMPORARY SEED ENDPOINT (remove after seeding)
+# ==============================================================================
+from datetime import datetime, timezone  # noqa: E402
+import uuid  # noqa: E402
+
+
+@app.post("/api/_temp_seed", tags=["temp"])
+async def temp_seed(request: Request):
+    db = get_db()
+    count = await db.portfolio_content.count_documents({})
+    if count > 0:
+        return {"seeded": False, "existing": count}
+    doc = {
+        "content_id": str(uuid.uuid4()),
+        "kind": "novel",
+        "category": "novel",
+        "title": "Novel Perdana",
+        "description": "Novel pertama yang diterbitkan.",
+        "body": "",
+        "images": [
+            "/images/novel/sampul-depan.webp",
+            "/images/novel/sampul-belakang.webp",
+            "/images/novel/punggung.webp",
+        ],
+        "metadata": {
+            "isbn": "9786349764513",
+            "author": "Mohammad Hanifudin Fuadi",
+            "publisher": "KNP",
+            "year": "2026",
+            "genre": "Fiksi",
+        },
+        "published": True,
+        "music_url": "",
+        "music_title": "",
+        "intro_video": "",
+        "font": "",
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
+    }
+    await db.portfolio_content.insert_one(doc)
+    await db.portfolio_settings.update_one(
+        {"key": "main"},
+        {
+            "$set": {
+                "key": "main",
+                "hero_title": "Hanif | Narative Storyteller",
+                "hero_subtitle": "Fotografi, esai, dan fragments tulis.",
+                "about_text": "",
+                "contact_email": "mhanifudinfuadi@gmail.com",
+                "updated_at": datetime.now(timezone.utc),
+            }
+        },
+        upsert=True,
+    )
+    return {"seeded": True, "content_id": doc["content_id"]}
